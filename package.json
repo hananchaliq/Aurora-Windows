@@ -17,6 +17,7 @@
     "package:dir": "pnpm run build && electron-builder --win dir --x64"
   },
   "dependencies": {
+    "framer-motion": "^15.0.1",
     "lucide-react": "^0.469.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -56,7 +57,9 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico",

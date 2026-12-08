@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
 import {
   ChevronDown,
   MoreHorizontal,
@@ -21,23 +22,29 @@ import {
   ListMusic,
 } from 'lucide-react';
 import {
+  AUDIO_EFFECT_TEMPLATES,
   formatDuration,
   upgradeArtworkURL,
+  type AudioEffectTemplateId,
   type LyricsTranslateLang,
   type RepeatMode,
   type ShuffleMode,
   type Track,
   type TrackLyrics,
 } from '../types/music';
-import { findActiveLyricIndex } from '../core/lrcParser';
 import {
-  generateChordChart,
-  recommendedEasySetting,
-  transposeChord,
-} from '../core/guitarChordService';
-import { KaraokeLineText } from '../components/KaraokeLineText';
+  AURORA_SPRINGS,
+  AmbientMeshBackdrop,
+  MarqueeText,
+  TactileBounceButton,
+  TactileGlassButton,
+} from '../components/AuroraMotion';
+import {
+  FullPlayerStage,
+  type FullPlayerCenterMode,
+} from '../components/FullPlayerStage';
 
-type CenterMode = 'cover' | 'lyrics' | 'chords';
+export type { FullPlayerCenterMode };
 
 interface FullscreenCinemaViewProps {
   track: Track | null;
@@ -49,6 +56,10 @@ interface FullscreenCinemaViewProps {
   currentTime: number;
   duration: number;
   streamBadge: string;
+  playbackRate: number;
+  effectTemplate: AudioEffectTemplateId;
+  shuffleToast: string | null;
+  initialMode?: FullPlayerCenterMode;
   isLiked: boolean;
   isOffline: boolean;
   isDownloading: boolean;
@@ -73,11 +84,12 @@ interface FullscreenCinemaViewProps {
 }
 
 /**
- * Aurora iOS FullPlayerView (v1.1.0) on Desktop:
- * - Vivid Living Blurred Album Photo Backdrop (no flat pitch-black void!)
- * - 3D Swipeable Cover Art + Double-Click Heart Burst
- * - Living Word-by-Word Synced Karaoke Lyrics + Instant Click-to-Seek-and-Play
- * - Interactive Expanding Shimmer Scrubber with Zero-Stutter Instant Seek
+ * Exact 1:1 Desktop Port of Aurora-iOS `FullPlayerView.swift` & `SyncedLyricsView.swift`:
+ * - Living 3-color MeshGradient + breathing blurred album artwork (`AmbientMeshBackdrop`)
+ * - Shared-element `layoutId` gliding pills (`Cover | Lirik | Chord`)
+ * - Interactive `FullPlayerStage` (120Hz 3D swipeable cover, unboxed depth-blur karaoke, chords)
+ * - Sleek iOS glass scrubber (clean bar at rest -> spring expand + glowing knob + glass time bubble on hover/drag)
+ * - Blooming white halo glow behind Play/Pause + Play<->Pause icon morph + Shuffle Toast Pill
  */
 export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   track,
@@ -89,6 +101,10 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   currentTime,
   duration,
   streamBadge,
+  playbackRate,
+  effectTemplate,
+  shuffleToast,
+  initialMode = 'cover',
   isLiked,
   isOffline,
   isDownloading,
@@ -111,50 +127,52 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   onOpenQueue,
   onOpenSync,
 }) => {
-  const [centerMode, setCenterMode] = useState<CenterMode>('cover');
-  const [transpose, setTranspose] = useState(0);
-  const [capo, setCapo] = useState(0);
+  const layoutGroupId = useId();
+  const prefersReduced = useReducedMotion();
+  const [centerMode, setCenterMode] = useState<FullPlayerCenterMode>(initialMode);
 
   // Interactive Living Scrubber state
   const scrubberRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const currentTimeRef = useRef(currentTime);
+  const onSeekToRef = useRef(onSeekTo);
+  currentTimeRef.current = currentTime;
+  onSeekToRef.current = onSeekTo;
+
   const [isDraggingBar, setIsDraggingBar] = useState(false);
+  const [isHoveringBar, setIsHoveringBar] = useState(false);
   const [hoverSeek, setHoverSeek] = useState<{ xPct: number; sec: number } | null>(null);
 
-  // 3D Swipeable Cover & Double-Tap Heart Burst state
-  const [dragOffsetX, setDragOffsetX] = useState(0);
-  const coverDragStartX = useRef<number | null>(null);
-  const [heartBurstKey, setHeartBurstKey] = useState(0);
-  const activeLyricRef = useRef<HTMLButtonElement>(null);
-
   useEffect(() => {
-    setTranspose(0);
-    setCapo(0);
-    setDragOffsetX(0);
-  }, [track?.id]);
+    setCenterMode(initialMode);
+  }, [initialMode]);
 
-  const activeIdx = useMemo(() => {
-    if (!lyrics || !lyrics.isSynced) return -1;
-    return findActiveLyricIndex(lyrics.lines, currentTime);
-  }, [lyrics, currentTime]);
-
+  // Prevent stuck isSeeking if Full Player unmounts mid-drag (e.g., pressing Escape or F)
   useEffect(() => {
-    if (centerMode === 'lyrics' && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        onSeekToRef.current(currentTimeRef.current);
+      }
+    };
+  }, []);
+
+  const activeEffectLabel = useMemo(() => {
+    if (effectTemplate !== 'original') {
+      const found = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === effectTemplate);
+      if (found) return found.label.toUpperCase();
     }
-  }, [activeIdx, centerMode]);
-
-  const chordSheet = useMemo(() => {
-    if (!track) return null;
-    return generateChordChart(track, lyrics);
-  }, [track, lyrics]);
+    if (Math.abs(playbackRate - 1) > 0.02) {
+      return `${playbackRate.toFixed(2)}×`;
+    }
+    return null;
+  }, [effectTemplate, playbackRate]);
 
   if (!track) return null;
   const art = upgradeArtworkURL(track.thumbnailURL, track.id);
   const safeDur = Math.max(1, duration || track.durationSeconds || 1);
   const progressPct = Math.max(0, Math.min(100, (currentTime / safeDur) * 100));
   const remaining = Math.max(0, safeDur - currentTime);
-  const effectiveShift = transpose - capo;
 
   const computeSeekFromClientX = (clientX: number): { xPct: number; sec: number } => {
     const rect = scrubberRef.current?.getBoundingClientRect();
@@ -164,6 +182,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   };
 
   const handleScrubDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     isDraggingRef.current = true;
     setIsDraggingBar(true);
@@ -184,395 +203,222 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
     const info = computeSeekFromClientX(e.clientX);
     onSeekTo(info.sec);
   };
 
-  const handleScrubCancel = () => {
+  const handleScrubCancel = (e?: React.PointerEvent<HTMLDivElement>) => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (e && e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
     onSeekTo(currentTime);
   };
 
+  const scrubberActive = isDraggingBar || isHoveringBar;
+  const animateLive = isPlaying && !prefersReduced;
+
   return (
-    <div
+    <LayoutGroup id={layoutGroupId}>
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="Pemutar Layar Penuh"
-      className="aurora-modal-enter isolate fixed inset-0 z-[70] bg-[#08090e] flex flex-col overflow-hidden"
+      initial={{ y: '100%' }}
+      animate={{ y: 0 }}
+      exit={{ y: '100%' }}
+      transition={AURORA_SPRINGS.glass}
+      className="isolate fixed inset-0 z-[70] bg-[#050508] flex flex-col overflow-hidden"
     >
-      {/* Living Blurred Album Photo Backdrop (vivid blurred photo, dimmed cleanly — NEVER plain black!) */}
-      {art && (
-        <>
-          <img
-            src={art}
-            alt=""
-            aria-hidden="true"
-            className={`absolute inset-0 w-full h-full object-cover blur-[44px] saturate-[1.7] brightness-[0.68] pointer-events-none ${
-              isPlaying ? 'aurora-ambient-living' : 'aurora-ambient-paused'
-            }`}
-          />
-          <img
-            src={art}
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover scale-110 blur-[18px] opacity-[0.28] mix-blend-screen pointer-events-none"
-          />
-        </>
-      )}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(ellipse at 50% 34%, rgba(8,10,16,0.18) 0%, rgba(7,8,13,0.62) 64%, rgba(5,6,10,0.88) 100%)',
-        }}
-      />
+      {/* Exact 1:1 Aurora-iOS Living MeshGradient + Breathing Blurred Album Photo */}
+      <AmbientMeshBackdrop artworkUrl={art} isPlaying={isPlaying} />
 
-      {/* Exact Aurora iOS Top Bar */}
-      <div className="relative z-10 flex items-center justify-between px-8 pt-6 pb-3 max-w-[780px] w-full mx-auto">
-        <button
-          type="button"
+      {/* Top Bar (Exact Aurora iOS glass circles + centered codec pill) */}
+      <div className="relative z-10 flex items-center justify-between px-8 pt-6 pb-2.5 max-w-[780px] w-full mx-auto">
+        <TactileBounceButton
           onClick={onClose}
-          className="aurora-press w-11 h-11 rounded-full bg-black/30 hover:bg-white/[0.16] backdrop-blur-md border border-white/[0.14] flex items-center justify-center text-white"
+          className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-2xl border border-white/[0.14] flex items-center justify-center text-white transition-colors"
           aria-label="Tutup pemutar"
         >
           <ChevronDown className="w-5 h-5" />
-        </button>
+        </TactileBounceButton>
 
-        <button
-          type="button"
+        <TactileGlassButton
+          pressedScale={0.95}
+          hoverLift={-1}
           onClick={() => {
             onClose();
             onOpenAudioFX();
           }}
-          className="aurora-press px-3.5 py-1.5 rounded-full bg-black/30 hover:bg-white/[0.14] backdrop-blur-md border border-white/[0.14] flex items-center gap-2"
+          className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl border border-white/[0.14] flex items-center gap-2 transition-colors"
           title="Buka Efek Audio & Equalizer"
         >
-          <span
-            className={`w-1.5 h-1.5 rounded-full bg-[#6bdcff] ${
-              isPlaying ? 'animate-pulse shadow-[0_0_8px_#6bdcff]' : ''
-            }`}
+          <motion.span
+            animate={
+              animateLive
+                ? { opacity: [0.65, 1, 0.65], scale: [0.9, 1.18, 0.9] }
+                : { opacity: 0.78, scale: 1 }
+            }
+            transition={
+              animateLive
+                ? { duration: 1.9, repeat: Infinity, ease: 'easeInOut' }
+                : { duration: 0.25 }
+            }
+            className="w-1.5 h-1.5 rounded-full bg-[#6bdcff] shadow-[0_0_8px_#6bdcff]"
           />
           <span className="font-mono-num text-[11px] font-bold tracking-[0.06em] text-white/90">
             {streamBadge}
           </span>
-        </button>
+          {activeEffectLabel && (
+            <>
+              <span className="text-white/30">•</span>
+              <span className="font-mono-num text-[10.5px] font-bold tracking-[0.05em] text-[#47ebad]">
+                {activeEffectLabel}
+              </span>
+            </>
+          )}
+        </TactileGlassButton>
 
-        <button
-          type="button"
+        <TactileBounceButton
           onClick={() => {
             onClose();
             onOpenPoster();
           }}
-          className="aurora-press w-11 h-11 rounded-full bg-black/30 hover:bg-white/[0.16] backdrop-blur-md border border-white/[0.14] flex items-center justify-center text-white"
+          className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-2xl border border-white/[0.14] flex items-center justify-center text-white transition-colors"
           title="Poster & Story Studio"
           aria-label="Poster & Story Studio"
         >
           <MoreHorizontal className="w-5 h-5" />
-        </button>
+        </TactileBounceButton>
       </div>
 
-      {/* Centered Segmented Switcher (Cover | Lirik | Chord) */}
-      <div className="relative z-10 flex justify-center pb-2">
-        <div className="inline-flex items-center p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/[0.12]">
+      {/* Centered Segmented Switcher (`Cover | Lirik | Chord`) with Framer Motion shared-element gliding pill */}
+      <div className="relative z-20 flex flex-col items-center pb-3.5">
+        <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.14]">
           {(
             [
               { id: 'cover', label: 'Cover' },
               { id: 'lyrics', label: 'Lirik' },
               { id: 'chords', label: 'Chord' },
-            ] as Array<{ id: CenterMode; label: string }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setCenterMode(tab.id)}
-              className={`aurora-press px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-all duration-200 ${
-                centerMode === tab.id
-                  ? 'bg-white text-black shadow-md'
-                  : 'text-white/75 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+            ] as Array<{ id: FullPlayerCenterMode; label: string }>
+          ).map((tab) => {
+            const active = centerMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setCenterMode(tab.id)}
+                className={`relative px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors ${
+                  active ? 'text-black' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="centerModePill"
+                    transition={AURORA_SPRINGS.navLens}
+                    className="absolute inset-0 rounded-full bg-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Exact Aurora-iOS Shuffle Toast Pill dropping gracefully beneath segmented control */}
+        <div className="h-0 relative w-full flex justify-center pointer-events-none">
+          <AnimatePresence>
+            {shuffleToast && (
+              <motion.div
+                key={shuffleToast}
+                initial={{ opacity: 0, y: -6, scale: 0.9 }}
+                animate={{ opacity: 1, y: 4, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.92 }}
+                transition={AURORA_SPRINGS.tactileGlass}
+                className="absolute top-0 z-30 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#12141c]/[0.92] backdrop-blur-2xl border border-white/[0.16] shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+              >
+                {shuffleMode === 'smart' ? (
+                  <Sparkles className="w-3.5 h-3.5 text-[#47ebad]" />
+                ) : (
+                  <Shuffle
+                    className={`w-3.5 h-3.5 ${
+                      shuffleMode === 'standard' ? 'text-[#6bdcff]' : 'text-white/70'
+                    }`}
+                  />
+                )}
+                <span className="text-[12px] font-semibold text-white whitespace-nowrap">
+                  {shuffleToast}
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
-      {/* Center Stage */}
-      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-8 py-3">
-        {centerMode === 'cover' && (
-          <div className="flex flex-col items-center justify-center">
-            <div
-              onPointerDown={(e) => {
-                coverDragStartX.current = e.clientX;
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (coverDragStartX.current === null) return;
-                const dx = e.clientX - coverDragStartX.current;
-                setDragOffsetX(Math.max(-130, Math.min(130, dx)));
-              }}
-              onPointerUp={() => {
-                if (coverDragStartX.current === null) return;
-                const dx = dragOffsetX;
-                coverDragStartX.current = null;
-                setDragOffsetX(0);
-                if (dx < -72) onNext();
-                else if (dx > 72) onPrev();
-              }}
-              onPointerCancel={() => {
-                coverDragStartX.current = null;
-                setDragOffsetX(0);
-              }}
-              onDoubleClick={() => {
-                if (!isLiked) onToggleLike();
-                setHeartBurstKey((k) => k + 1);
-              }}
-              title="Geser kiri/kanan untuk ganti lagu • Klik 2x untuk Sukai"
-              style={{
-                transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.04}deg) scale(${
-                  isPlaying ? 1 : 0.91
-                })`,
-                transition:
-                  coverDragStartX.current !== null
-                    ? 'none'
-                    : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 420ms ease',
-              }}
-              className={`relative w-[min(360px,42vh)] aspect-square rounded-[24px] overflow-hidden cursor-grab active:cursor-grabbing select-none border border-white/[0.14] ${
-                isPlaying
-                  ? 'shadow-[0_32px_90px_rgba(0,0,0,0.72),0_0_50px_rgba(107,220,255,0.12)]'
-                  : 'shadow-[0_18px_48px_rgba(0,0,0,0.55)]'
-              }`}
-            >
-              {art ? (
-                <img
-                  src={art}
-                  alt={track.title}
-                  draggable={false}
-                  className="w-full h-full object-cover pointer-events-none"
-                />
-              ) : (
-                <div className="w-full h-full bg-[#18191e] flex items-center justify-center text-white/30 text-5xl">
-                  ♪
-                </div>
-              )}
+      {/* Center Stage (Cover 3D Swipe / Unboxed Floating Karaoke / Chords) */}
+      <FullPlayerStage
+        centerMode={centerMode}
+        track={track}
+        art={art}
+        lyrics={lyrics}
+        translateLang={translateLang}
+        translatedLines={translatedLines}
+        isTranslatingLyrics={isTranslatingLyrics}
+        isPlaying={isPlaying}
+        isLiked={isLiked}
+        currentTime={currentTime}
+        safeDur={safeDur}
+        onPrev={onPrev}
+        onNext={onNext}
+        onToggleLike={onToggleLike}
+        onSeekAndPlay={onSeekAndPlay}
+        onTranslateChange={onTranslateChange}
+        onClose={onClose}
+        onOpenPoster={onOpenPoster}
+      />
 
-              {/* Double-click floating heart burst */}
-              {heartBurstKey > 0 && (
-                <div
-                  key={heartBurstKey}
-                  className="aurora-heart-burst absolute inset-0 flex items-center justify-center pointer-events-none"
-                >
-                  <Heart className="w-24 h-24 text-[#ff578a] fill-[#ff578a] drop-shadow-[0_0_28px_rgba(255,87,138,0.8)]" />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {centerMode === 'lyrics' && (
-          <div className="w-full max-w-[660px] h-full flex flex-col">
-            <div className="flex items-center justify-between pb-3">
-              <span className="text-[12px] font-medium text-white/65">
-                {lyrics?.source || 'Karaoke Sinkron'} • Klik lirik untuk lompat langsung
-              </span>
-              <div className="flex items-center gap-1 p-0.5 rounded-full bg-black/35 backdrop-blur-md border border-white/[0.10]">
-                {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => (
-                  <button
-                    key={lang}
-                    type="button"
-                    onClick={() => onTranslateChange(lang)}
-                    className={`aurora-press px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                      translateLang === lang ? 'bg-white text-black' : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    {lang === 'off' ? 'Asli' : lang === 'id' ? 'ID' : 'EN'}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div
-              className="flex-1 overflow-y-auto pr-2 space-y-4 py-8"
-              style={{
-                maskImage:
-                  'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
-                WebkitMaskImage:
-                  'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
-              }}
-            >
-              {!lyrics || lyrics.lines.length === 0 ? (
-                <div className="text-[14px] text-white/55 text-center py-16">
-                  Lirik belum tersedia untuk lagu ini.
-                </div>
-              ) : (
-                lyrics.lines.map((line, idx) => {
-                  const isActive = idx === activeIdx;
-                  const isPast = activeIdx >= 0 && idx < activeIdx;
-                  const isDistant = activeIdx >= 0 && Math.abs(idx - activeIdx) >= 3;
-                  const startTime =
-                    line.timeSeconds ??
-                    (safeDur * 0.06 + (idx / Math.max(1, lyrics.lines.length)) * (safeDur * 0.87));
-                  const nextTime =
-                    lyrics.lines[idx + 1]?.timeSeconds ?? Math.min(safeDur, startTime + 4.2);
-
-                  return (
-                    <button
-                      key={line.id}
-                      ref={isActive ? activeLyricRef : undefined}
-                      type="button"
-                      onClick={() => onSeekAndPlay(startTime)}
-                      className={`group aurora-press block w-full text-left rounded-[16px] px-4 py-2.5 transition-all duration-300 ${
-                        isActive
-                          ? 'bg-white/[0.10] backdrop-blur-sm scale-[1.02] origin-left'
-                          : 'hover:bg-white/[0.06]'
-                      } ${isDistant && !isActive ? 'blur-[0.65px] opacity-70 hover:blur-0 hover:opacity-100' : ''}`}
-                    >
-                      <KaraokeLineText
-                        text={line.text}
-                        lineStart={startTime}
-                        lineEnd={nextTime}
-                        currentTime={currentTime}
-                        isActive={isActive}
-                        isPast={isPast}
-                        size="lg"
-                      />
-                      {translateLang !== 'off' && (
-                        <span
-                          className={`block mt-1.5 text-[14px] font-medium transition-opacity ${
-                            isActive ? 'text-[#6bdcff]' : 'text-[#6bdcff]/50'
-                          }`}
-                        >
-                          {isTranslatingLyrics ? 'Menerjemahkan...' : translatedLines?.[idx] || ''}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        )}
-
-        {centerMode === 'chords' && chordSheet && (
-          <div className="w-full max-w-[660px] h-full flex flex-col">
-            <div className="flex items-center justify-between pb-3 gap-2">
-              <div className="flex items-center gap-3 text-[12.5px] text-white/75">
-                <span>
-                  Nada:{' '}
-                  <strong className="text-white">
-                    {transposeChord(chordSheet.detectedKey, effectiveShift)}
-                  </strong>
-                </span>
-                <div className="inline-flex items-center gap-1 bg-black/35 backdrop-blur-md rounded-full px-2 py-0.5 border border-white/[0.10]">
-                  <button
-                    type="button"
-                    onClick={() => setTranspose((v) => Math.max(-6, v - 1))}
-                    className="px-1.5 text-white hover:text-[#6bdcff]"
-                  >
-                    −
-                  </button>
-                  <span className="font-mono-num text-[11.5px]">Tr {transpose}</span>
-                  <button
-                    type="button"
-                    onClick={() => setTranspose((v) => Math.min(6, v + 1))}
-                    className="px-1.5 text-white hover:text-[#6bdcff]"
-                  >
-                    +
-                  </button>
-                </div>
-                <div className="inline-flex items-center gap-1 bg-black/35 backdrop-blur-md rounded-full px-2 py-0.5 border border-white/[0.10]">
-                  <button
-                    type="button"
-                    onClick={() => setCapo((v) => Math.max(0, v - 1))}
-                    className="px-1.5 text-white hover:text-[#6bdcff]"
-                  >
-                    −
-                  </button>
-                  <span className="font-mono-num text-[11.5px]">Capo {capo}</span>
-                  <button
-                    type="button"
-                    onClick={() => setCapo((v) => Math.min(7, v + 1))}
-                    className="px-1.5 text-white hover:text-[#6bdcff]"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const easy = recommendedEasySetting(
-                    chordSheet.detectedKey,
-                    chordSheet.isMinorKey
-                  );
-                  setTranspose(easy.transpose);
-                  setCapo(easy.capo);
-                }}
-                className="aurora-press px-3 py-1 rounded-full bg-white text-black text-[11.5px] font-bold"
-              >
-                Kunci Mudah
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-              {chordSheet.lines.map((cl) => (
-                <button
-                  key={cl.id}
-                  type="button"
-                  onClick={() => {
-                    if (cl.timeSeconds !== null) onSeekAndPlay(cl.timeSeconds);
-                  }}
-                  className="w-full text-left p-3 rounded-[14px] bg-black/30 hover:bg-white/[0.08] backdrop-blur-sm border border-white/[0.08] transition-colors"
-                >
-                  <div className="flex flex-wrap items-end gap-x-2.5 gap-y-2">
-                    {cl.segments.map((seg) => (
-                      <div key={seg.id} className="inline-flex flex-col">
-                        {seg.chord && (
-                          <span className="self-start mb-1 px-1.5 py-0.5 rounded bg-[#6bdcff]/15 text-[#6bdcff] text-[11.5px] font-bold font-mono-num">
-                            {transposeChord(seg.chord, effectiveShift)}
-                          </span>
-                        )}
-                        <span className="text-[13.5px] text-white/85">{seg.words}</span>
-                      </div>
-                    ))}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Controls Container */}
+      {/* Bottom Controls Container (Exact Aurora-iOS `05_player.png` proportions & feel) */}
       <div className="relative z-10 w-full max-w-[540px] mx-auto px-8 pb-8 space-y-4">
-        {/* Title + Artist + Heart */}
+        {/* Title (MarqueeText) + Artist + Spring Heart Circle */}
         <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="text-[22px] font-bold tracking-tight text-white truncate">
-              {track.title}
-            </h2>
-            <p className="text-[14.5px] text-white/75 truncate">{track.artist}</p>
+          <div className="min-w-0 flex-1">
+            <MarqueeText
+              text={track.title}
+              className="text-[22px] font-bold tracking-tight text-white"
+            />
+            <p className="text-[14.5px] text-white/75 truncate mt-0.5">{track.artist}</p>
           </div>
-          <button
-            type="button"
+          <TactileBounceButton
             onClick={onToggleLike}
-            className={`aurora-press w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center shrink-0 transition-all ${
+            className={`w-11 h-11 rounded-full backdrop-blur-2xl border flex items-center justify-center shrink-0 transition-colors ${
               isLiked
-                ? 'bg-[#ff578a]/20 border-[#ff578a]/40 scale-105'
-                : 'bg-black/30 hover:bg-white/[0.14] border-white/[0.14]'
+                ? 'bg-[#ff578a]/[0.22] border-[#ff578a]/45'
+                : 'bg-white/[0.08] hover:bg-white/[0.15] border-white/[0.14]'
             }`}
             aria-label={isLiked ? 'Hapus dari Disukai' : 'Sukai lagu'}
           >
-            <Heart
-              className={`w-5 h-5 transition-transform duration-200 ${
-                isLiked ? 'text-[#ff578a] fill-[#ff578a] scale-110' : 'text-white/85'
-              }`}
-            />
-          </button>
+            <motion.span
+              key={isLiked ? 'liked' : 'unliked'}
+              initial={false}
+              animate={isLiked ? { scale: [1, 1.35, 0.92, 1] } : { scale: 1 }}
+              transition={AURORA_SPRINGS.heartBurst}
+              className="flex items-center justify-center"
+            >
+              <Heart
+                className={`w-5 h-5 ${
+                  isLiked ? 'text-[#ff578a] fill-[#ff578a]' : 'text-white/[0.88]'
+                }`}
+              />
+            </motion.span>
+          </TactileBounceButton>
         </div>
 
-        {/* Interactive Living Scrubber (expands smoothly on hover/drag, shimmer while playing, instant zero-stutter seek!) */}
+        {/* Exact Aurora-iOS Living Glass Scrubber (clean bar at rest -> spring expand + glowing knob on hover/drag!) */}
         <div className="space-y-1.5">
           <div
             ref={scrubberRef}
@@ -582,61 +428,80 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
             aria-valuemin={0}
             aria-valuemax={Math.round(safeDur)}
             aria-valuenow={Math.round(currentTime)}
+            onPointerEnter={() => setIsHoveringBar(true)}
             onPointerDown={handleScrubDown}
             onPointerMove={handleScrubMove}
             onPointerUp={handleScrubUp}
             onPointerCancel={handleScrubCancel}
             onLostPointerCapture={handleScrubCancel}
             onPointerLeave={() => {
+              setIsHoveringBar(false);
               if (!isDraggingRef.current) setHoverSeek(null);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowRight') {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
                 e.preventDefault();
                 e.stopPropagation();
                 onSeekTo(Math.min(safeDur, currentTime + 5));
-              } else if (e.key === 'ArrowLeft') {
+              } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 e.stopPropagation();
                 onSeekTo(Math.max(0, currentTime - 5));
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                e.stopPropagation();
+                onSeekTo(0);
+              } else if (e.key === 'End') {
+                e.preventDefault();
+                e.stopPropagation();
+                onSeekTo(safeDur);
               }
             }}
-            className="relative h-7 flex items-center cursor-pointer group outline-none"
+            className="relative h-7 flex items-center cursor-pointer outline-none"
           >
-            {/* Floating Timestamp Bubble on hover/drag */}
-            {hoverSeek && (
-              <div
-                style={{ left: `${hoverSeek.xPct}%` }}
-                className="absolute -top-7 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-white text-black font-mono-num text-[11px] font-bold shadow-lg pointer-events-none transition-transform"
-              >
-                {formatDuration(hoverSeek.sec)}
-              </div>
-            )}
+            {/* Spring-animated floating glass timestamp bubble (Motion x: '-50%' preserves exact centering) */}
+            <AnimatePresence>
+              {hoverSeek && (
+                <motion.div
+                  initial={{ opacity: 0, x: '-50%', y: 4, scale: 0.88 }}
+                  animate={{ opacity: 1, x: '-50%', y: 0, scale: 1 }}
+                  exit={{ opacity: 0, x: '-50%', y: 4, scale: 0.88 }}
+                  transition={AURORA_SPRINGS.scrubber}
+                  style={{ left: `${hoverSeek.xPct}%` }}
+                  className="absolute -top-7 px-2.5 py-0.5 rounded-full bg-white text-black font-mono-num text-[11px] font-bold shadow-[0_6px_18px_rgba(0,0,0,0.45)] pointer-events-none"
+                >
+                  {formatDuration(hoverSeek.sec)}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            {/* Expanding Glass Track */}
-            <div
-              className={`w-full rounded-full bg-white/[0.22] overflow-hidden transition-all duration-200 ${
-                isDraggingBar ? 'h-[10px]' : 'h-[5px] group-hover:h-[8px]'
-              }`}
+            {/* GPU-accelerated Expanding Glass Track (scaleY: 0.55 rest -> 0.80 hover -> 1.0 drag on 10px track) */}
+            <motion.div
+              animate={{ scaleY: isDraggingBar ? 1 : isHoveringBar ? 0.8 : 0.55 }}
+              transition={AURORA_SPRINGS.scrubber}
+              className="w-full h-[10px] rounded-full bg-white/[0.22] overflow-hidden origin-center will-change-transform"
             >
               <div
                 style={{ width: `${progressPct}%` }}
                 className={`h-full rounded-full ${
                   isPlaying
-                    ? 'aurora-scrubber-fill-live shadow-[0_0_16px_rgba(107,220,255,0.65)]'
+                    ? 'aurora-scrubber-fill-live shadow-[0_0_16px_rgba(107,220,255,0.68)]'
                     : 'bg-gradient-to-r from-white to-[#6bdcff]'
                 }`}
               />
-            </div>
+            </motion.div>
 
-            {/* Glowing Interactive Handle */}
-            <div
+            {/* Glowing White Handle — dead-centered with Motion x: '-50%', pops ONLY on hover/drag! */}
+            <motion.div
+              initial={false}
+              animate={{
+                x: '-50%',
+                scale: isDraggingBar ? 1.12 : scrubberActive ? 0.94 : 0,
+                opacity: scrubberActive ? 1 : 0,
+              }}
+              transition={AURORA_SPRINGS.scrubber}
               style={{ left: `${progressPct}%` }}
-              className={`absolute -translate-x-1/2 rounded-full bg-white shadow-[0_0_18px_rgba(107,220,255,0.9)] transition-all duration-150 pointer-events-none ${
-                isDraggingBar
-                  ? 'w-4 h-4 scale-[1.15] opacity-100'
-                  : 'w-3.5 h-3.5 opacity-85 group-hover:scale-110 group-hover:opacity-100'
-              }`}
+              className="absolute w-[18px] h-[18px] rounded-full bg-white shadow-[0_0_18px_rgba(107,220,255,0.92)] pointer-events-none"
             />
           </div>
           <div className="flex justify-between font-mono-num text-[12px] text-white/65">
@@ -645,122 +510,196 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
           </div>
         </div>
 
-        {/* Exact Aurora iOS Transport Row */}
+        {/* Exact Aurora-iOS Transport Row (blooming halo Play/Pause + icon morph + active dots) */}
         <div className="flex items-center justify-between px-2">
-          <button
-            type="button"
-            onClick={onCycleShuffle}
-            aria-label="Mode Acak"
-            className={`aurora-press relative w-10 h-10 rounded-full flex items-center justify-center ${
-              shuffleMode === 'smart'
-                ? 'text-[#47ebad]'
-                : shuffleMode === 'standard'
-                  ? 'text-[#6bdcff]'
-                  : 'text-white/80 hover:text-white'
-            }`}
-          >
-            <Shuffle className="w-5 h-5" />
-            {shuffleMode === 'smart' && (
-              <Sparkles className="w-3 h-3 absolute top-1 right-1 animate-pulse" />
-            )}
-          </button>
+          <div className="relative flex flex-col items-center">
+            <TactileBounceButton
+              onClick={onCycleShuffle}
+              aria-label="Mode Acak"
+              className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-colors ${
+                shuffleMode === 'smart'
+                  ? 'text-[#47ebad] bg-[#47ebad]/[0.12]'
+                  : shuffleMode === 'standard'
+                    ? 'text-[#6bdcff]'
+                    : 'text-white/80 hover:text-white'
+              }`}
+            >
+              <Shuffle className="w-5 h-5" />
+              <AnimatePresence>
+                {shuffleMode === 'smart' && (
+                  <motion.span
+                    initial={{ scale: 0, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0, opacity: 0 }}
+                    transition={AURORA_SPRINGS.heartBurst}
+                    className="absolute top-1.5 right-1.5"
+                  >
+                    <Sparkles className="w-3 h-3 text-[#47ebad]" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </TactileBounceButton>
+            <motion.span
+              animate={{
+                scale: shuffleMode !== 'off' ? 1 : 0,
+                opacity: shuffleMode !== 'off' ? 1 : 0,
+              }}
+              transition={AURORA_SPRINGS.tactileBounce}
+              className={`w-1.5 h-1.5 rounded-full -mt-1 ${
+                shuffleMode === 'smart' ? 'bg-[#47ebad]' : 'bg-[#6bdcff]'
+              }`}
+            />
+          </div>
 
-          <button
-            type="button"
+          <TactileBounceButton
             onClick={onPrev}
             aria-label="Lagu Sebelumnya"
-            className="aurora-press w-11 h-11 rounded-full text-white hover:bg-white/10 flex items-center justify-center"
+            className="w-12 h-12 rounded-full text-white hover:bg-white/[0.10] flex items-center justify-center transition-colors"
           >
             <SkipBack className="w-7 h-7 fill-current" />
-          </button>
+          </TactileBounceButton>
 
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Jeda' : 'Putar'}
-            className="aurora-press w-[66px] h-[66px] rounded-full bg-white hover:scale-[1.04] text-black shadow-[0_0_38px_rgba(255,255,255,0.28)] flex items-center justify-center"
-          >
-            {isPlaying ? (
-              <Pause className="w-7 h-7 fill-current" />
-            ) : (
-              <Play className="w-7 h-7 fill-current ml-1" />
-            )}
-          </button>
+          {/* Centerpiece Play/Pause with exact iOS blooming 88px blurred white halo glow! */}
+          <div className="relative flex items-center justify-center">
+            <motion.div
+              aria-hidden="true"
+              animate={
+                animateLive
+                  ? { opacity: [0.2, 0.34, 0.2], scale: [0.95, 1.09, 0.95] }
+                  : { opacity: isPlaying ? 0.24 : 0.08, scale: isPlaying ? 1 : 0.88 }
+              }
+              transition={
+                animateLive
+                  ? { duration: 2.8, repeat: Infinity, ease: 'easeInOut' }
+                  : { duration: 0.35 }
+              }
+              className="pointer-events-none absolute w-[88px] h-[88px] rounded-full bg-white blur-[22px]"
+            />
+            <TactileBounceButton
+              pressedScale={0.88}
+              hoverScale={1.06}
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Jeda' : 'Putar'}
+              className="relative z-10 w-[70px] h-[70px] rounded-full bg-white text-black shadow-[0_12px_36px_rgba(255,255,255,0.28)] flex items-center justify-center"
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                {isPlaying ? (
+                  <motion.span
+                    key="pause-icon"
+                    initial={{ scale: 0.65, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.65, opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                  >
+                    <Pause className="w-7 h-7 fill-current" />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="play-icon"
+                    initial={{ scale: 0.65, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.65, opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                  >
+                    <Play className="w-7 h-7 fill-current ml-1" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </TactileBounceButton>
+          </div>
 
-          <button
-            type="button"
+          <TactileBounceButton
             onClick={onNext}
             aria-label="Lagu Berikutnya"
-            className="aurora-press w-11 h-11 rounded-full text-white hover:bg-white/10 flex items-center justify-center"
+            className="w-12 h-12 rounded-full text-white hover:bg-white/[0.10] flex items-center justify-center transition-colors"
           >
             <SkipForward className="w-7 h-7 fill-current" />
-          </button>
+          </TactileBounceButton>
 
-          <button
-            type="button"
-            onClick={onCycleRepeat}
-            aria-label="Mode Ulang"
-            className={`aurora-press w-10 h-10 rounded-full flex items-center justify-center ${
-              repeatMode !== 'off' ? 'text-[#6bdcff]' : 'text-white/80 hover:text-white'
-            }`}
-          >
-            {repeatMode === 'one' ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
-          </button>
+          <div className="relative flex flex-col items-center">
+            <TactileBounceButton
+              onClick={onCycleRepeat}
+              aria-label="Mode Ulang"
+              className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors ${
+                repeatMode !== 'off' ? 'text-[#6bdcff]' : 'text-white/80 hover:text-white'
+              }`}
+            >
+              {repeatMode === 'one' ? (
+                <Repeat1 className="w-5 h-5" />
+              ) : (
+                <Repeat className="w-5 h-5" />
+              )}
+            </TactileBounceButton>
+            <motion.span
+              animate={{
+                scale: repeatMode !== 'off' ? 1 : 0,
+                opacity: repeatMode !== 'off' ? 1 : 0,
+              }}
+              transition={AURORA_SPRINGS.tactileBounce}
+              className="w-1.5 h-1.5 rounded-full -mt-1 bg-[#6bdcff]"
+            />
+          </div>
         </div>
 
-        {/* Exact Aurora iOS 6-Icon Bottom Utility Capsule */}
-        <div className="flex items-center justify-between px-5 py-2.5 rounded-full bg-black/35 backdrop-blur-md border border-white/[0.14]">
-          <button
-            type="button"
+        {/* Exact Aurora-iOS 6-Icon Translucent Glass Utility Capsule */}
+        <div className="flex items-center justify-between px-5 py-2.5 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.14]">
+          <TactileBounceButton
             onClick={() => setCenterMode(centerMode === 'lyrics' ? 'cover' : 'lyrics')}
-            className={`aurora-press p-1.5 ${
-              centerMode === 'lyrics' ? 'text-[#6bdcff]' : 'text-white/80 hover:text-white'
+            className={`p-1.5 rounded-full transition-colors ${
+              centerMode === 'lyrics'
+                ? 'text-[#6bdcff] bg-white/[0.12]'
+                : 'text-white/[0.82] hover:text-white'
             }`}
             title="Lirik Karaoke"
+            aria-label="Lirik Karaoke"
           >
             <MessageSquareQuote className="w-[19px] h-[19px]" />
-          </button>
-          <button
-            type="button"
+          </TactileBounceButton>
+
+          <TactileBounceButton
             onClick={() => {
               onClose();
               onOpenPoster();
             }}
-            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            className="p-1.5 rounded-full text-white/[0.82] hover:text-white transition-colors"
             title="Poster & Story Studio"
+            aria-label="Poster & Story Studio"
           >
             <ImageIcon className="w-[19px] h-[19px]" />
-          </button>
-          <button
-            type="button"
+          </TactileBounceButton>
+
+          <TactileBounceButton
             onClick={() => {
               onClose();
               onOpenSync();
             }}
-            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            className="p-1.5 rounded-full text-white/[0.82] hover:text-white transition-colors"
             title="Dengar Bersama"
+            aria-label="Dengar Bersama"
           >
             <Users className="w-[19px] h-[19px]" />
-          </button>
-          <button
-            type="button"
+          </TactileBounceButton>
+
+          <TactileBounceButton
             onClick={() => {
               onClose();
               onOpenAudioFX();
             }}
-            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            className="p-1.5 rounded-full text-white/[0.82] hover:text-white transition-colors"
             title="Template Audio 8D / Slowed & EQ"
+            aria-label="Template Audio 8D / Slowed & EQ"
           >
             <Sliders className="w-[19px] h-[19px]" />
-          </button>
-          <button
-            type="button"
+          </TactileBounceButton>
+
+          <TactileBounceButton
             disabled={isOffline || isDownloading}
             onClick={onDownloadOffline}
-            className={`aurora-press p-1.5 ${
-              isOffline ? 'text-[#47ebad]' : 'text-white/80 hover:text-white'
+            className={`p-1.5 rounded-full transition-colors ${
+              isOffline ? 'text-[#47ebad]' : 'text-white/[0.82] hover:text-white'
             }`}
             title={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
+            aria-label={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
           >
             {isDownloading ? (
               <Loader2 className="w-[19px] h-[19px] animate-spin text-[#6bdcff]" />
@@ -769,20 +708,22 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
             ) : (
               <Download className="w-[19px] h-[19px]" />
             )}
-          </button>
-          <button
-            type="button"
+          </TactileBounceButton>
+
+          <TactileBounceButton
             onClick={() => {
               onClose();
               onOpenQueue();
             }}
-            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            className="p-1.5 rounded-full text-white/[0.82] hover:text-white transition-colors"
             title="Antrean"
+            aria-label="Antrean"
           >
             <ListMusic className="w-[19px] h-[19px]" />
-          </button>
+          </TactileBounceButton>
         </div>
       </div>
-    </div>
+    </motion.div>
+    </LayoutGroup>
   );
 };

@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'framer-motion';
 import { ArrowLeft, Headphones, Sparkles, Waves } from 'lucide-react';
 import {
   AUDIO_EFFECT_TEMPLATES,
@@ -11,6 +12,11 @@ import {
   type AudioToneFilterMode,
   type PlaybackMoodPresetId,
 } from '../types/music';
+import {
+  AURORA_SPRINGS,
+  AuroraSpringSwitch,
+  TactileGlassButton,
+} from '../components/AuroraMotion';
 
 const BAND_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
 
@@ -74,15 +80,16 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
   onChangeQuality,
 }) => {
   return (
-    <div className="px-7 py-6 space-y-5 pb-12 max-w-[900px]">
-      <button
-        type="button"
+    <div className="px-7 py-6 space-y-5 pb-12 max-w-[900px] mx-auto">
+      <TactileGlassButton
+        pressedScale={0.95}
+        hoverLift={0}
         onClick={onBack}
-        className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Kamu</span>
-      </button>
+      </TactileGlassButton>
 
       <div>
         <h1 className="text-[28px] font-bold tracking-tight text-white">Efek Audio &amp; Equalizer</h1>
@@ -91,7 +98,7 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
         </p>
       </div>
 
-      {/* 12 Auralys-Style Audio Effect Templates */}
+      {/* 12 Auralys-Style Audio Effect Templates with TactileGlassButton spring feel */}
       <section className="p-5 rounded-[18px] ios-card space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[15px] font-bold text-white">
@@ -107,13 +114,14 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
           {AUDIO_EFFECT_TEMPLATES.map((tpl) => {
             const active = effectTemplate === tpl.id;
             return (
-              <button
+              <TactileGlassButton
                 key={tpl.id}
-                type="button"
+                pressedScale={0.95}
+                hoverLift={-1.5}
                 onClick={() => onSelectEffectTemplate(tpl.id)}
-                className={`aurora-press px-3 py-2.5 rounded-[14px] text-left border transition-all ${
+                className={`px-3 py-2.5 rounded-[14px] text-left border transition-colors ${
                   active
-                    ? 'bg-white text-black border-white shadow-md'
+                    ? 'bg-white text-black border-white shadow-[0_6px_22px_rgba(255,255,255,0.2)]'
                     : 'bg-[#212229] text-white/85 border-white/[0.06] hover:bg-white/[0.12] hover:text-white'
                 }`}
               >
@@ -125,7 +133,7 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
                 >
                   {tpl.subtitle}
                 </div>
-              </button>
+              </TactileGlassButton>
             );
           })}
         </div>
@@ -145,22 +153,11 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
               Suara berputar halus dari telinga kiri ke kanan (paling terasa dengan headphone/earphone)
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Aktifkan 8D Spatial Audio"
-            aria-checked={spatial8DEnabled}
-            onClick={() => onToggleSpatial8D(!spatial8DEnabled)}
-            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-              spatial8DEnabled ? 'bg-[#6bdcff]' : 'bg-white/20'
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-                spatial8DEnabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <AuroraSpringSwitch
+            checked={spatial8DEnabled}
+            onChange={onToggleSpatial8D}
+            ariaLabel="Aktifkan 8D Spatial Audio"
+          />
         </div>
 
         <div className="space-y-2 pt-1 border-t border-white/[0.06]">
@@ -185,27 +182,35 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
 
         <div className="flex items-center justify-between gap-3 pt-1 border-t border-white/[0.06]">
           <span className="text-[13px] text-white/80">Filter Karakter Suara</span>
-          <div className="flex gap-1.5">
+          <div className="inline-flex gap-1 p-1 rounded-full bg-[#121318] border border-white/[0.06]">
             {(
               [
                 { id: 'off', label: 'Jernih' },
                 { id: 'lofi', label: 'Lo-Fi' },
                 { id: 'underwater', label: 'Underwater' },
               ] as Array<{ id: AudioToneFilterMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onChangeToneFilter(opt.id)}
-                className={`aurora-press px-3 py-1 rounded-full text-[12px] font-semibold ${
-                  toneFilterMode === opt.id
-                    ? 'bg-white text-black'
-                    : 'bg-[#212229] text-white/75 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            ).map((opt) => {
+              const active = toneFilterMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeToneFilter(opt.id)}
+                  className={`relative px-3 py-1 rounded-full text-[12px] font-semibold transition-colors ${
+                    active ? 'text-black' : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="audioToneFilterPill"
+                      transition={AURORA_SPRINGS.navLens}
+                      className="absolute inset-0 rounded-full bg-white"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -216,18 +221,19 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
           <div className="text-[15px] font-bold text-white">Ekualiser 5-Band</div>
           <div className="flex flex-wrap gap-1.5">
             {(Object.keys(EQ_PRESETS) as AudioEQPresetId[]).map((id) => (
-              <button
+              <TactileGlassButton
                 key={id}
-                type="button"
+                pressedScale={0.94}
+                hoverLift={0}
                 onClick={() => onSelectEQPreset(id)}
-                className={`aurora-press px-3 py-1 rounded-full text-[12px] font-semibold ${
+                className={`px-3 py-1 rounded-full text-[12px] font-semibold transition-colors ${
                   eqPreset === id
                     ? 'bg-white text-black'
                     : 'bg-[#212229] text-white/75 hover:text-white'
                 }`}
               >
                 {EQ_PRESETS[id].label}
-              </button>
+              </TactileGlassButton>
             ))}
           </div>
         </div>
@@ -262,18 +268,19 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
         <div className="text-[15px] font-bold text-white">Tempo &amp; Pitch</div>
         <div className="flex flex-wrap gap-1.5">
           {(Object.keys(MOOD_PRESETS) as PlaybackMoodPresetId[]).map((id) => (
-            <button
+            <TactileGlassButton
               key={id}
-              type="button"
+              pressedScale={0.94}
+              hoverLift={0}
               onClick={() => onSelectMood(id)}
-              className={`aurora-press px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold ${
+              className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors ${
                 moodPreset === id
                   ? 'bg-white text-black'
                   : 'bg-[#212229] text-white/75 hover:text-white'
               }`}
             >
               {MOOD_PRESETS[id].label}
-            </button>
+            </TactileGlassButton>
           ))}
         </div>
 
@@ -299,22 +306,11 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
             <div className="text-[13.5px] font-semibold text-white">Ubah pitch mengikuti tempo</div>
             <div className="text-[12px] text-white/50">Untuk efek Slowed &amp; Nightcore autentik</div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Ubah pitch mengikuti tempo"
-            aria-checked={pitchShiftWithSpeed}
-            onClick={() => onChangePitchShift(!pitchShiftWithSpeed)}
-            className={`relative w-11 h-6 rounded-full transition-colors ${
-              pitchShiftWithSpeed ? 'bg-[#6bdcff]' : 'bg-white/20'
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-                pitchShiftWithSpeed ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <AuroraSpringSwitch
+            checked={pitchShiftWithSpeed}
+            onChange={onChangePitchShift}
+            ariaLabel="Ubah pitch mengikuti tempo"
+          />
         </div>
       </section>
 
@@ -350,45 +346,54 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {[null, 15, 30, 45, 60].map((m) => (
-              <button
+              <TactileGlassButton
                 key={String(m)}
-                type="button"
+                pressedScale={0.94}
+                hoverLift={0}
                 onClick={() => onSetSleepTimer(m)}
-                className={`aurora-press px-3 py-1 rounded-full text-[12px] font-semibold ${
+                className={`px-3 py-1 rounded-full text-[12px] font-semibold transition-colors ${
                   m === null && !sleepTimerRemainingSeconds
                     ? 'bg-white text-black'
                     : 'bg-[#212229] text-white/75 hover:text-white'
                 }`}
               >
                 {m === null ? 'Mati' : `${m} mnt`}
-              </button>
+              </TactileGlassButton>
             ))}
           </div>
         </div>
 
         <div className="space-y-2 pt-2 border-t border-white/[0.06]">
           <div className="text-[13px] text-white/70">Kualitas Stream Audio</div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#121318] border border-white/[0.06]">
             {(
               [
                 { id: 'high', label: 'Tinggi (AAC/Opus)' },
                 { id: 'balanced', label: 'Seimbang' },
                 { id: 'dataSaver', label: 'Hemat Kuota' },
               ] as Array<{ id: AudioQuality; label: string }>
-            ).map((q) => (
-              <button
-                key={q.id}
-                type="button"
-                onClick={() => onChangeQuality(q.id)}
-                className={`aurora-press py-2 rounded-full text-[12px] font-semibold ${
-                  quality === q.id
-                    ? 'bg-white text-black'
-                    : 'bg-[#212229] text-white/75 hover:text-white'
-                }`}
-              >
-                {q.label}
-              </button>
-            ))}
+            ).map((q) => {
+              const active = quality === q.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onChangeQuality(q.id)}
+                  className={`relative py-2 rounded-full text-[12px] font-semibold transition-colors ${
+                    active ? 'text-black' : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="audioQualityPill"
+                      transition={AURORA_SPRINGS.navLens}
+                      className="absolute inset-0 rounded-full bg-white"
+                    />
+                  )}
+                  <span className="relative z-10">{q.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -397,22 +402,11 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
             <div className="text-[13.5px] font-semibold text-white">SponsorBlock Otomatis</div>
             <div className="text-[12px] text-white/50">Lewati intro, outro, dan jeda non-musik</div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Aktifkan SponsorBlock"
-            aria-checked={sponsorBlockEnabled}
-            onClick={() => onToggleSponsorBlock(!sponsorBlockEnabled)}
-            className={`relative w-11 h-6 rounded-full transition-colors ${
-              sponsorBlockEnabled ? 'bg-[#6bdcff]' : 'bg-white/20'
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-                sponsorBlockEnabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <AuroraSpringSwitch
+            checked={sponsorBlockEnabled}
+            onChange={onToggleSponsorBlock}
+            ariaLabel="Aktifkan SponsorBlock"
+          />
         </div>
       </section>
     </div>

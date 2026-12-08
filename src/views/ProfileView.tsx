@@ -14,7 +14,6 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import {
-  upgradeArtworkURL,
   type AppView,
   type PlayHistoryEntry,
   type Track,
@@ -23,6 +22,11 @@ import {
 } from '../types/music';
 import { StreakBannerCard } from '../components/StreakBannerCard';
 import { TrackRow } from '../components/TrackRow';
+import {
+  AuroraSpringSwitch,
+  TactileBounceButton,
+  TactileGlassButton,
+} from '../components/AuroraMotion';
 
 interface ProfileViewProps {
   mode: 'hub' | 'riwayat' | 'statistik';
@@ -98,15 +102,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Subview: Riwayat
   if (mode === 'riwayat') {
     return (
-      <div className="px-7 py-6 space-y-5 pb-12 max-w-[960px]">
-        <button
-          type="button"
+      <div className="px-7 py-6 space-y-5 pb-12 max-w-[960px] mx-auto">
+        <TactileGlassButton
+          pressedScale={0.95}
+          hoverLift={0}
           onClick={() => onNavigate('kamu')}
-          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Kamu</span>
-        </button>
+        </TactileGlassButton>
 
         <h1 className="text-[28px] font-bold tracking-tight text-white">Riwayat</h1>
 
@@ -142,15 +147,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Subview: Statistik dan recap
   if (mode === 'statistik') {
     return (
-      <div className="px-7 py-6 space-y-6 pb-12 max-w-[960px]">
-        <button
-          type="button"
+      <div className="px-7 py-6 space-y-6 pb-12 max-w-[960px] mx-auto">
+        <TactileGlassButton
+          pressedScale={0.95}
+          hoverLift={0}
           onClick={() => onNavigate('kamu')}
-          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Kamu</span>
-        </button>
+        </TactileGlassButton>
 
         <h1 className="text-[28px] font-bold tracking-tight text-white">Statistik dan recap</h1>
 
@@ -207,7 +213,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     );
   }
 
-  // Main Hub — Exact 1:1 port of Aurora iOS ProfileHubView (03_kamu_loupe.png)
+  // Main Hub — Exact 1:1 port of Aurora iOS ProfileHubView (03_kamu_loupe.png), balanced centered on desktop
   const hubRows: Array<{
     icon: React.ReactNode;
     title: string;
@@ -252,18 +258,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   ];
 
   return (
-    <div className="px-7 py-6 space-y-5 pb-12 max-w-[740px]">
+    <div className="px-7 py-6 space-y-5 pb-12 max-w-[780px] mx-auto">
       {/* Exact Aurora iOS Kamu Header Row */}
       <div className="flex items-center justify-between">
         <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Kamu</h1>
-        <button
-          type="button"
+        <TactileBounceButton
           onClick={() => onNavigate('settings')}
-          className="aurora-press w-10 h-10 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white flex items-center justify-center"
+          className="w-10 h-10 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white flex items-center justify-center transition-colors"
           aria-label="Pengaturan"
         >
           <Settings className="w-[18px] h-[18px]" />
-        </button>
+        </TactileBounceButton>
       </div>
 
       {/* Exact Aurora iOS Streak Banner */}
@@ -273,16 +278,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         onClick={() => onNavigate('statistik')}
       />
 
-      {/* Exact Aurora iOS Grouped Action Rows */}
+      {/* Exact Aurora iOS Grouped Action Rows with TactileGlassButton specular feedback */}
       <div className="rounded-[18px] ios-card overflow-hidden">
         {hubRows.map((row, idx) => (
           <React.Fragment key={row.title}>
-            <button
-              type="button"
+            <TactileGlassButton
+              pressedScale={0.985}
+              hoverLift={0}
               onClick={row.onClick}
-              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+              className="w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left transition-colors"
             >
-              <span className="w-7 flex items-center justify-center text-white/88 shrink-0">
+              <span className="w-7 flex items-center justify-center text-white/[0.88] shrink-0">
                 {row.icon}
               </span>
               <span className="flex-1 text-[14.5px] font-medium text-white">{row.title}</span>
@@ -292,7 +298,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
               )}
               <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
-            </button>
+            </TactileGlassButton>
             {idx < hubRows.length - 1 && (
               <div className="h-px bg-white/[0.08] ml-[54px]" />
             )}
@@ -330,7 +336,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <div className="h-px bg-white/[0.08] ml-[54px]" />
 
-          {/* Auto Sync Toggle (Exact Apple-sky #6bdcff pill) */}
+          {/* Auto Sync Toggle — Authentic iOS Spring Switch */}
           <div className="flex items-center gap-3.5 px-4 py-3.5">
             <span className="w-7 flex items-center justify-center text-white/85 shrink-0">
               <RefreshCw className="w-[18px] h-[18px]" />
@@ -338,45 +344,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span className="flex-1 text-[14.5px] font-medium text-white">
               Sinkronisasi otomatis dengan akun
             </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoSync}
-              onClick={() => setAutoSync((v) => !v)}
-              className={`w-12 h-7 rounded-full p-0.5 transition-colors flex items-center ${
-                autoSync ? 'bg-[#6bdcff] justify-end' : 'bg-white/20 justify-start'
-              }`}
-            >
-              <span className="w-6 h-6 rounded-full bg-white shadow-sm block" />
-            </button>
+            <AuroraSpringSwitch
+              checked={autoSync}
+              onChange={setAutoSync}
+              ariaLabel="Sinkronisasi otomatis dengan akun"
+            />
           </div>
 
           <div className="h-px bg-white/[0.08] ml-[54px]" />
 
           {/* Sign in / Sign out row */}
           {session.isSignedIn ? (
-            <button
-              type="button"
+            <TactileGlassButton
+              pressedScale={0.985}
+              hoverLift={0}
               onClick={onSignOut}
-              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+              className="w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left transition-colors"
             >
               <span className="w-7 flex items-center justify-center text-white/85 shrink-0">
                 <LogOut className="w-[18px] h-[18px]" />
               </span>
               <span className="flex-1 text-[14.5px] font-medium text-white">Keluar</span>
-            </button>
+            </TactileGlassButton>
           ) : (
-            <button
-              type="button"
+            <TactileGlassButton
+              pressedScale={0.985}
+              hoverLift={0}
               onClick={onSignIn}
-              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+              className="w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left transition-colors"
             >
               <span className="w-7 flex items-center justify-center text-[#6bdcff] shrink-0">
                 <KeyRound className="w-[18px] h-[18px]" />
               </span>
               <span className="flex-1 text-[14.5px] font-bold text-[#6bdcff]">Masuk dengan Google</span>
               <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
-            </button>
+            </TactileGlassButton>
           )}
         </div>
       </div>

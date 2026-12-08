@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Trash2, CheckCircle2 } from 'lucide-react';
 import { auroraEngine } from '../core/audioEngine';
+import { TactileGlassButton } from '../components/AuroraMotion';
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -9,9 +10,12 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   const [cleared, setCleared] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
@@ -23,21 +27,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
     } catch {
       // ignore IPC errors cleanly
     }
+    if (!mountedRef.current) return;
     setCleared(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setCleared(false), 2500);
+    timerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setCleared(false);
+    }, 2500);
   };
 
   return (
-    <div className="px-7 py-6 space-y-5 pb-12 max-w-[740px]">
-      <button
-        type="button"
+    <div className="px-7 py-6 space-y-5 pb-12 max-w-[780px] mx-auto">
+      <TactileGlassButton
+        pressedScale={0.95}
+        hoverLift={0}
         onClick={onBack}
-        className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Kamu</span>
-      </button>
+      </TactileGlassButton>
 
       <h1 className="text-[28px] font-bold tracking-tight text-white">Pengaturan</h1>
 
@@ -58,14 +66,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               <div className="text-white">Cache Stream Audio</div>
               <div className="text-[12px] text-white/50">Segarkan link audio YouTube Music</div>
             </div>
-            <button
-              type="button"
+            <TactileGlassButton
+              pressedScale={0.94}
+              hoverLift={0}
               onClick={() => void handleClearCache()}
-              className="aurora-press px-3.5 py-1.5 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5"
             >
               {cleared ? <CheckCircle2 className="w-3.5 h-3.5 text-[#47ebad]" /> : <Trash2 className="w-3.5 h-3.5" />}
               <span>{cleared ? 'Dibersihkan' : 'Bersihkan'}</span>
-            </button>
+            </TactileGlassButton>
           </div>
         </div>
       </div>

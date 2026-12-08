@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Minus, Square, X, Search, User, Copy } from 'lucide-react';
 import type { YTMusicSessionSummary } from '../types/music';
+import { TactileGlassButton } from './AuroraMotion';
 
 interface TitleBarProps {
   searchQuery: string;
@@ -87,10 +88,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
       {/* Quiet account trigger + native Windows window controls */}
       <div className="titlebar-no-drag flex items-center gap-1.5">
-        <button
-          type="button"
+        <TactileGlassButton
+          pressedScale={0.95}
+          hoverLift={0}
           onClick={onOpenProfile}
-          className="aurora-press h-7 px-2.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12px] font-medium text-white/85 flex items-center gap-2"
+          className="h-7 px-2.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12px] font-medium text-white/85 flex items-center gap-2 transition-colors"
           title="Akun & Profil Kamu"
         >
           {session.profile?.avatarURL ? (
@@ -105,7 +107,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <span className="max-w-[120px] truncate">
             {session.isSignedIn ? session.profile?.displayName || 'Akun YT Music' : 'Masuk'}
           </span>
-        </button>
+        </TactileGlassButton>
 
         <div className="w-px h-3.5 bg-white/[0.08] mx-1" />
 

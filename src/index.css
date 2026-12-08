@@ -212,6 +212,15 @@ body,
   background: rgba(255, 255, 255, 0.25);
 }
 
+/* Hide scrollbars cleanly for iOS-style floating karaoke lyrics */
+.aurora-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.aurora-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Minimal Apple-style range slider */
 input[type='range'].aurora-slider {
   -webkit-appearance: none;

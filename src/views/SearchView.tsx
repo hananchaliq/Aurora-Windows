@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Search, Disc3, Play } from 'lucide-react';
 import {
   upgradeArtworkURL,
@@ -12,6 +13,7 @@ import {
 } from '../types/music';
 import { TrackRow } from '../components/TrackRow';
 import { DEMO_COLLECTIONS, DEMO_TRACKS } from '../core/demoFallback';
+import { AURORA_SPRINGS, TactileGlassButton } from '../components/AuroraMotion';
 
 interface SearchViewProps {
   query: string;
@@ -124,22 +126,24 @@ export const SearchView: React.FC<SearchViewProps> = ({
     <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
       <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Cari</h1>
 
-      {/* Exact Aurora iOS Search Capsule + Segmented YouTube | Perangkat toggle */}
+      {/* Exact Aurora iOS Search Capsule + Segmented YouTube | Perangkat toggle with layoutId gliding pill */}
       <div className="space-y-3 max-w-[680px]">
         <div className="relative flex items-center">
           <Search className="w-4 h-4 text-white/50 absolute left-4 pointer-events-none" />
           <input
             type="text"
+            aria-label="Cari lagu, album, atau artis"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Cari lagu, album, artis..."
-            className="w-full h-11 pl-11 pr-10 rounded-full bg-[#18191e] border border-white/[0.08] text-[14px] text-white placeholder:text-white/45 outline-none focus:border-white/25"
+            className="w-full h-11 pl-11 pr-10 rounded-full bg-[#18191e] border border-white/[0.08] text-[14px] text-white placeholder:text-white/45 outline-none focus:border-white/25 transition-colors"
           />
           {query && (
             <button
               type="button"
               onClick={() => onQueryChange('')}
               className="absolute right-3.5 text-white/45 hover:text-white text-base"
+              aria-label="Hapus pencarian"
             >
               ×
             </button>
@@ -147,36 +151,54 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 p-1 rounded-full bg-[#18191e] border border-white/[0.06] max-w-[320px]">
-          {(['youtube', 'perangkat'] as SearchScope[]).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setScope(s)}
-              className={`py-1.5 rounded-full text-[13px] font-semibold transition-colors ${
-                scope === s ? 'bg-[#212229] text-white' : 'text-white/60 hover:text-white'
-              }`}
-            >
-              {s === 'youtube' ? 'YouTube' : 'Perangkat'}
-            </button>
-          ))}
+          {(['youtube', 'perangkat'] as SearchScope[]).map((s) => {
+            const active = scope === s;
+            return (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setScope(s)}
+                className={`relative py-1.5 rounded-full text-[13px] font-semibold transition-colors ${
+                  active ? 'text-white' : 'text-white/60 hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="searchScopePill"
+                    transition={AURORA_SPRINGS.navLens}
+                    className="absolute inset-0 rounded-full bg-[#252630] border border-white/[0.08]"
+                  />
+                )}
+                <span className="relative z-10">{s === 'youtube' ? 'YouTube' : 'Perangkat'}</span>
+              </button>
+            );
+          })}
         </div>
 
         {scope === 'youtube' && query.trim() && (
           <div className="flex items-center gap-2">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilter(f.id)}
-                className={`aurora-press px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold ${
-                  filter === f.id
-                    ? 'bg-white text-black'
-                    : 'bg-[#18191e] text-white/80 hover:bg-[#212229]'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+            {FILTERS.map((f) => {
+              const active = filter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFilter(f.id)}
+                  className={`relative px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors ${
+                    active ? 'text-black' : 'bg-[#18191e] text-white/80 hover:bg-[#212229]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="searchFilterPill"
+                      transition={AURORA_SPRINGS.navLens}
+                      className="absolute inset-0 rounded-full bg-white"
+                    />
+                  )}
+                  <span className="relative z-10">{f.label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -187,22 +209,26 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {recentlyPlayed.length > 0 && (
             <section className="space-y-3">
               <h2 className="text-[18px] font-bold text-white">Terakhir diputar</h2>
-              <div className="flex gap-3.5 overflow-x-auto pb-1">
+              <div className="flex gap-3.5 overflow-x-auto pb-1 pt-0.5">
                 {recentlyPlayed.slice(0, 10).map((track) => (
-                  <button
+                  <TactileGlassButton
                     key={track.id}
-                    type="button"
+                    pressedScale={0.96}
+                    hoverLift={-3}
+                    showSpecularSheen={false}
                     onClick={() => onPlayTrack(track, recentlyPlayed, 'home')}
-                    className="aurora-press shrink-0 w-[140px] text-left space-y-1.5"
+                    className="group shrink-0 w-[140px] text-left space-y-1.5 rounded-[12px]"
                   >
-                    <img
-                      src={upgradeArtworkURL(track.thumbnailURL, track.id)}
-                      alt={track.title}
-                      className="w-[140px] h-[140px] rounded-[12px] object-cover bg-[#18191e]"
-                    />
+                    <div className="w-[140px] h-[140px] rounded-[12px] overflow-hidden bg-[#18191e]">
+                      <img
+                        src={upgradeArtworkURL(track.thumbnailURL, track.id)}
+                        alt={track.title}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+                      />
+                    </div>
                     <div className="text-[13px] font-semibold text-white truncate">{track.title}</div>
                     <div className="text-[11.5px] text-white/55 truncate">{track.artist}</div>
-                  </button>
+                  </TactileGlassButton>
                 ))}
               </div>
             </section>
@@ -242,14 +268,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {recentlyPlayed.length === 0 && topStats.length === 0 && (
             <div className="flex flex-wrap gap-2 pt-2">
               {['Tulus', 'Phonk Slowed', 'The Weeknd', 'Lofi Senja', 'Nadin Amizah', 'Acoustic'].map((tag) => (
-                <button
+                <TactileGlassButton
                   key={tag}
-                  type="button"
+                  pressedScale={0.94}
+                  hoverLift={-1}
                   onClick={() => onQueryChange(tag)}
-                  className="aurora-press px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] text-white/85"
+                  className="px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] text-white/85 transition-colors"
                 >
                   {tag}
-                </button>
+                </TactileGlassButton>
               ))}
             </div>
           )}
@@ -261,31 +288,33 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {results.collections.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
               {results.collections.map((col) => (
-                <button
+                <TactileGlassButton
                   key={col.id}
-                  type="button"
+                  pressedScale={0.96}
+                  hoverLift={-3}
+                  showSpecularSheen={false}
                   onClick={() => onOpenCollection(col)}
-                  className="aurora-press group text-left space-y-2"
+                  className="group text-left space-y-2 rounded-[14px]"
                 >
                   <div className="relative aspect-square rounded-[14px] overflow-hidden bg-[#18191e]">
                     {col.thumbnailURL ? (
                       <img
                         src={upgradeArtworkURL(col.thumbnailURL)}
                         alt={col.title}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <Disc3 className="w-8 h-8 text-white/25" />
                       </div>
                     )}
-                    <div className="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white text-black opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white text-black opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </div>
                   </div>
                   <div className="text-[13.5px] font-semibold text-white truncate">{col.title}</div>
                   <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
-                </button>
+                </TactileGlassButton>
               ))}
             </div>
           )}

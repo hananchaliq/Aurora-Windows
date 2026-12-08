@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
 import {
   Sparkles,
   Trash2,
@@ -23,12 +24,19 @@ import {
 } from '../core/guitarChordService';
 import { findActiveLyricIndex } from '../core/lrcParser';
 import { KaraokeLineText } from './KaraokeLineText';
+import {
+  AURORA_SPRINGS,
+  LiveAudioVisualizerBars,
+  TactileBounceButton,
+  TactileGlassButton,
+} from './AuroraMotion';
 
 interface RightNowPlayingPanelProps {
   activeTab: RightPanelTab;
   onSelectTab: (tab: RightPanelTab) => void;
   onClose: () => void;
   currentTrack: Track | null;
+  isPlaying: boolean;
   currentTime: number;
   lyrics: TrackLyrics | null;
   isLoadingLyrics: boolean;
@@ -111,6 +119,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   onSelectTab,
   onClose,
   currentTrack,
+  isPlaying,
   currentTime,
   lyrics,
   isLoadingLyrics,
@@ -129,6 +138,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   onJoinRoom,
   onLeaveRoom,
 }) => {
+  const layoutGroupId = useId();
+  const prefersReduced = useReducedMotion();
   const [transpose, setTranspose] = useState(0);
   const [capo, setCapo] = useState(0);
   const [joinHost, setJoinHost] = useState('');
@@ -136,6 +147,11 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setTranspose(0);
+    setCapo(0);
+  }, [currentTrack?.id]);
 
   useEffect(() => {
     return () => {
@@ -150,9 +166,12 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
 
   useEffect(() => {
     if (activeTab === 'lyrics' && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      activeLyricRef.current.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
     }
-  }, [activeLyricIdx, activeTab]);
+  }, [activeLyricIdx, activeTab, prefersReduced]);
 
   const chordSheet = useMemo(() => {
     if (!currentTrack) return null;
@@ -184,391 +203,484 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   ];
 
   return (
-    <aside className="aurora-panel-slide w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden">
-      {/* Clean iOS segmented switcher */}
-      <div className="px-3.5 py-3 border-b border-white/[0.06] flex items-center gap-2">
-        <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#18191e]">
-          {tabs.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onSelectTab(t.id)}
-                className={`py-1 rounded-full text-[11.5px] font-semibold transition-colors ${
-                  active ? 'bg-white text-black' : 'text-white/65 hover:text-white'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-7 h-7 rounded-full hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center"
-          aria-label="Tutup panel"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* LIRIK */}
-      {activeTab === 'lyrics' && (
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
-            <span className="text-[11.5px] text-white/55">Terjemahan</span>
-            <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#18191e]">
-              {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => onTranslateChange(lang)}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
-                    translateLang === lang ? 'bg-white text-black' : 'text-white/60 hover:text-white'
-                  }`}
-                >
-                  {lang === 'off' ? 'Asli' : lang === 'id' ? 'ID' : 'EN'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
-            {isLoadingLyrics ? (
-              <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
-            ) : !lyrics || lyrics.lines.length === 0 ? (
-              <div className="text-[13px] text-white/45 py-10 text-center">
-                Lirik belum tersedia untuk lagu ini.
-              </div>
-            ) : (
-              lyrics.lines.map((line, idx) => {
-                const isActive = idx === activeLyricIdx;
-                const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
-                const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 4;
-                const translated = translatedLines?.[idx];
-                const fallbackDur = currentTrack?.durationSeconds || 210;
-                const startTime =
-                  line.timeSeconds ??
-                  (fallbackDur * 0.06 + (idx / Math.max(1, lyrics.lines.length)) * (fallbackDur * 0.87));
-                const nextTime =
-                  lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
-                return (
-                  <button
-                    key={line.id}
-                    ref={isActive ? activeLyricRef : undefined}
-                    type="button"
-                    onClick={() => onSeekTo(startTime)}
-                    className={`group aurora-press w-full text-left rounded-[12px] px-3 py-2 transition-all duration-[250ms] ${
-                      isActive
-                        ? 'bg-[#18191e] border border-white/[0.08] scale-[1.015] origin-left'
-                        : 'hover:bg-white/[0.05]'
-                    } ${isDistant && !isActive ? 'blur-[0.5px] opacity-75 hover:blur-0 hover:opacity-100' : ''}`}
-                  >
-                    <KaraokeLineText
-                      text={line.text}
-                      lineStart={startTime}
-                      lineEnd={nextTime}
-                      currentTime={currentTime}
-                      isActive={isActive}
-                      isPast={isPast}
-                      size="md"
-                    />
-                    {translateLang !== 'off' && (
-                      <p className="mt-1 text-[12px] text-[#6bdcff]">
-                        {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
-                      </p>
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* CHORD */}
-      {activeTab === 'chords' && (
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {!chordSheet ? (
-            <div className="text-[13px] text-white/45 py-12 text-center">
-              Putar lagu untuk menampilkan chord gitar.
-            </div>
-          ) : (
-            <>
-              <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5">
-                <div className="flex items-center justify-between text-[12.5px]">
-                  <span className="text-white/60">
-                    Nada Dasar:{' '}
-                    <strong className="text-white">
-                      {transposeChord(chordSheet.detectedKey, effectiveShift)}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const easy = recommendedEasySetting(chordSheet.detectedKey, chordSheet.isMinorKey);
-                      setTranspose(easy.transpose);
-                      setCapo(easy.capo);
-                    }}
-                    className="aurora-press px-2.5 py-1 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[11px] font-semibold text-white"
-                  >
-                    Kunci Mudah
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-[11.5px]">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
-                    <span className="text-white/60">Transpose</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setTranspose((t) => Math.max(-6, t - 1))}
-                        className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
-                      >
-                        -
-                      </button>
-                      <span className="font-mono-num w-6 text-center text-white">
-                        {transpose > 0 ? `+${transpose}` : transpose}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setTranspose((t) => Math.min(6, t + 1))}
-                        className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
-                    <span className="text-white/60">Capo</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setCapo((c) => Math.max(0, c - 1))}
-                        className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
-                      >
-                        -
-                      </button>
-                      <span className="font-mono-num w-5 text-center text-white">{capo}</span>
-                      <button
-                        type="button"
-                        onClick={() => setCapo((c) => Math.min(7, c + 1))}
-                        className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <ChordFretboardSVG chordName={currentChordName} />
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-                {chordSheet.lines.map((row, idx) => {
-                  const active = idx === activeChordRowIdx;
-                  const rowChords = row.segments
-                    .map((s) => (s.chord ? transposeChord(s.chord, effectiveShift) : null))
-                    .filter((c): c is string => Boolean(c));
-                  return (
-                    <button
-                      key={row.id}
-                      type="button"
-                      onClick={() => {
-                        if (row.timeSeconds !== null) onSeekTo(row.timeSeconds);
-                      }}
-                      className={`w-full text-left p-2.5 rounded-[12px] border transition-colors ${
-                        active
-                          ? 'bg-[#18191e] border-[#6bdcff]/40'
-                          : 'bg-transparent border-transparent hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {rowChords.map((c, ci) => (
-                            <span
-                              key={ci}
-                              className="font-mono-num text-[12px] font-bold text-[#6bdcff]"
-                            >
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                        {row.timeSeconds !== null && (
-                          <span className="font-mono-num text-[10.5px] text-white/40">
-                            {formatDuration(row.timeSeconds)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[12.5px] text-white/85 leading-snug">
-                        {row.segments.map((s) => s.words).join('')}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* ANTREAN */}
-      {activeTab === 'queue' && (
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-          {queue.length === 0 ? (
-            <div className="text-[13px] text-white/45 py-10 text-center">Antrean masih kosong.</div>
-          ) : (
-            queue.map((t, idx) => {
-              const isCurrent = idx === currentIndex;
-              const isSmart = smartInjectedIDs.has(t.id);
+    <LayoutGroup id={layoutGroupId}>
+    <motion.aside
+      initial={{ opacity: 0, x: 32 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 32 }}
+      transition={AURORA_SPRINGS.glass}
+      className="w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden will-change-transform"
+    >
+      <div className="w-[336px] h-full flex flex-col overflow-hidden">
+        {/* Clean iOS segmented switcher with Framer Motion layoutId gliding white pill */}
+        <div className="px-3.5 py-3 border-b border-white/[0.06] flex items-center gap-2">
+          <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#18191e]">
+            {tabs.map((t) => {
+              const active = activeTab === t.id;
               return (
-                <div
-                  key={`${t.id}_${idx}`}
-                  className={`group flex items-center gap-2.5 p-2 rounded-[12px] transition-colors ${
-                    isCurrent ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onSelectTab(t.id)}
+                  className={`relative py-1 rounded-full text-[11.5px] font-semibold transition-colors ${
+                    active ? 'text-black' : 'text-white/65 hover:text-white'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onJumpToQueue(idx)}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                  >
-                    <img
-                      src={upgradeArtworkURL(t.thumbnailURL, t.id)}
-                      alt={t.title}
-                      className="w-10 h-10 rounded-[8px] object-cover shrink-0 bg-[#18191e]"
+                  {active && (
+                    <motion.span
+                      layoutId="rightPanelTabPill"
+                      transition={AURORA_SPRINGS.navLens}
+                      className="absolute inset-0 rounded-full bg-white shadow-sm"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-[13px] font-semibold truncate ${
-                            isCurrent ? 'text-[#6bdcff]' : 'text-white'
+                  )}
+                  <span className="relative z-10">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <TactileBounceButton
+            onClick={onClose}
+            className="w-7 h-7 rounded-full hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center transition-colors"
+            aria-label="Tutup panel"
+          >
+            <X className="w-4 h-4" />
+          </TactileBounceButton>
+        </div>
+
+        <AnimatePresence mode="wait">
+          {/* LIRIK — Pure unboxed Aurora-iOS floating karaoke with depth blur */}
+          {activeTab === 'lyrics' && (
+            <motion.div
+              key="panel-lyrics"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={AURORA_SPRINGS.glass}
+              className="flex-1 flex flex-col overflow-hidden"
+            >
+              <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
+                <span className="text-[11.5px] text-white/55 inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3 h-3 text-[#6bdcff]" />
+                  <span>Terjemahan</span>
+                </span>
+                <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#18191e]">
+                  {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => {
+                    const active = translateLang === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => onTranslateChange(lang)}
+                        className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                          active ? 'text-black' : 'text-white/60 hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="panelLyricsLangPill"
+                            transition={AURORA_SPRINGS.navLens}
+                            className="absolute inset-0 rounded-full bg-white"
+                          />
+                        )}
+                        <span className="relative z-10">
+                          {lang === 'off' ? 'Asli' : lang === 'id' ? 'ID' : 'EN'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="aurora-no-scrollbar flex-1 overflow-y-auto px-4 py-7 space-y-3.5"
+                style={{
+                  maskImage:
+                    'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+                }}
+              >
+                {isLoadingLyrics ? (
+                  <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
+                ) : !lyrics || lyrics.lines.length === 0 ? (
+                  <div className="text-[13px] text-white/45 py-10 text-center">
+                    Lirik belum tersedia untuk lagu ini.
+                  </div>
+                ) : (
+                  lyrics.lines.map((line, idx) => {
+                    const isActive = idx === activeLyricIdx;
+                    const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                    const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 3;
+                    const translated = translatedLines?.[idx];
+                    const fallbackDur = currentTrack?.durationSeconds || 210;
+                    const startTime =
+                      line.timeSeconds ??
+                      fallbackDur * 0.06 + (idx / Math.max(1, lyrics.lines.length)) * (fallbackDur * 0.87);
+                    const nextTime = lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
+                    return (
+                      <motion.button
+                        key={line.id}
+                        ref={isActive ? activeLyricRef : undefined}
+                        type="button"
+                        onClick={() => onSeekTo(startTime)}
+                        animate={{
+                          scale: isActive ? 1.0 : 0.96,
+                          opacity: isActive ? 1 : isPast ? 0.36 : isDistant ? 0.48 : 0.64,
+                        }}
+                        whileHover={{ opacity: 1, scale: isActive ? 1.0 : 0.985 }}
+                        whileTap={{ scale: 0.965 }}
+                        transition={AURORA_SPRINGS.lyric}
+                        style={{ transformOrigin: 'left center' }}
+                        className={`group block w-full text-left px-1 py-1 rounded-[10px] transition-[filter] duration-300 ${
+                          !isActive && isDistant ? 'blur-[0.55px] hover:blur-0' : ''
+                        }`}
+                      >
+                        <KaraokeLineText
+                          text={line.text}
+                          lineStart={startTime}
+                          lineEnd={nextTime}
+                          currentTime={currentTime}
+                          isActive={isActive}
+                          isPast={isPast}
+                          size="md"
+                        />
+                        {translateLang !== 'off' && (
+                          <p className="mt-1 text-[12px] text-[#6bdcff]">
+                            {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
+                          </p>
+                        )}
+                      </motion.button>
+                    );
+                  })
+                )}
+              </div>
+            </motion.div>
+          )}
+
+          {/* CHORD */}
+          {activeTab === 'chords' && (
+            <motion.div
+              key="panel-chords"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={AURORA_SPRINGS.glass}
+              className="flex-1 flex flex-col overflow-hidden"
+            >
+              {!chordSheet ? (
+                <div className="text-[13px] text-white/45 py-12 text-center">
+                  Putar lagu untuk menampilkan chord gitar.
+                </div>
+              ) : (
+                <>
+                  <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5">
+                    <div className="flex items-center justify-between text-[12.5px]">
+                      <span className="text-white/60">
+                        Nada Dasar:{' '}
+                        <strong className="text-white">
+                          {transposeChord(chordSheet.detectedKey, effectiveShift)}
+                        </strong>
+                      </span>
+                      <TactileGlassButton
+                        pressedScale={0.95}
+                        hoverLift={0}
+                        onClick={() => {
+                          const easy = recommendedEasySetting(chordSheet.detectedKey, chordSheet.isMinorKey);
+                          setTranspose(easy.transpose);
+                          setCapo(easy.capo);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[11px] font-semibold text-white"
+                      >
+                        Kunci Mudah
+                      </TactileGlassButton>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                      <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
+                        <span className="text-white/60">Transpose</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label="Turunkan transpose"
+                            onClick={() => setTranspose((t) => Math.max(-6, t - 1))}
+                            className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
+                          >
+                            -
+                          </button>
+                          <span className="font-mono-num w-6 text-center text-white">
+                            {transpose > 0 ? `+${transpose}` : transpose}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Naikkan transpose"
+                            onClick={() => setTranspose((t) => Math.min(6, t + 1))}
+                            className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
+                        <span className="text-white/60">Capo</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label="Turunkan capo"
+                            onClick={() => setCapo((c) => Math.max(0, c - 1))}
+                            className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
+                          >
+                            -
+                          </button>
+                          <span className="font-mono-num w-5 text-center text-white">{capo}</span>
+                          <button
+                            type="button"
+                            aria-label="Naikkan capo"
+                            onClick={() => setCapo((c) => Math.min(7, c + 1))}
+                            className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <ChordFretboardSVG chordName={currentChordName} />
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+                    {chordSheet.lines.map((row, idx) => {
+                      const active = idx === activeChordRowIdx;
+                      const rowChords = row.segments
+                        .map((s) => (s.chord ? transposeChord(s.chord, effectiveShift) : null))
+                        .filter((c): c is string => Boolean(c));
+                      return (
+                        <TactileGlassButton
+                          key={row.id}
+                          pressedScale={0.98}
+                          hoverLift={0}
+                          onClick={() => {
+                            if (row.timeSeconds !== null) onSeekTo(row.timeSeconds);
+                          }}
+                          className={`w-full text-left p-2.5 rounded-[12px] border transition-colors ${
+                            active
+                              ? 'bg-[#18191e] border-[#6bdcff]/40'
+                              : 'bg-transparent border-transparent hover:bg-white/[0.04]'
                           }`}
                         >
-                          {t.title}
-                        </span>
-                        {isSmart && (
-                          <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#47ebad]">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            Smart
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11.5px] text-white/55 truncate">{t.artist}</div>
-                    </div>
-                  </button>
-                  {!isCurrent && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveFromQueue(idx)}
-                      className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-white/10 text-white/45 hover:text-[#ff578a] flex items-center justify-center"
-                      title="Hapus dari antrean"
+                          <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {rowChords.map((c, ci) => (
+                                <span
+                                  key={ci}
+                                  className="font-mono-num text-[12px] font-bold text-[#6bdcff]"
+                                >
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
+                            {row.timeSeconds !== null && (
+                              <span className="font-mono-num text-[10.5px] text-white/40">
+                                {formatDuration(row.timeSeconds)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[12.5px] text-white/85 leading-snug">
+                            {row.segments.map((s) => s.words).join('')}
+                          </p>
+                        </TactileGlassButton>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </motion.div>
+          )}
+
+          {/* ANTREAN */}
+          {activeTab === 'queue' && (
+            <motion.div
+              key="panel-queue"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={AURORA_SPRINGS.glass}
+              className="flex-1 overflow-y-auto px-3 py-3 space-y-1"
+            >
+              {queue.length === 0 ? (
+                <div className="text-[13px] text-white/45 py-10 text-center">Antrean masih kosong.</div>
+              ) : (
+                queue.map((t, idx) => {
+                  const isCurrent = idx === currentIndex;
+                  const isSmart = smartInjectedIDs.has(t.id);
+                  return (
+                    <div
+                      key={`${t.id}_${idx}`}
+                      className={`group flex items-center gap-2.5 p-2 rounded-[12px] transition-colors ${
+                        isCurrent ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToQueue(idx)}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                      >
+                        <div className="relative w-10 h-10 rounded-[8px] overflow-hidden shrink-0 bg-[#18191e]">
+                          <img
+                            src={upgradeArtworkURL(t.thumbnailURL, t.id)}
+                            alt={t.title}
+                            className="w-full h-full object-cover"
+                          />
+                          {isCurrent && (
+                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                              <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.2} maxHeight={12} />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[13px] font-semibold truncate ${
+                                isCurrent ? 'text-[#6bdcff]' : 'text-white'
+                              }`}
+                            >
+                              {t.title}
+                            </span>
+                            {isSmart && (
+                              <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#47ebad]">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                Smart
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11.5px] text-white/55 truncate">{t.artist}</div>
+                        </div>
+                      </button>
+                      {!isCurrent && (
+                        <TactileBounceButton
+                          onClick={() => onRemoveFromQueue(idx)}
+                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 w-7 h-7 rounded-full hover:bg-white/10 text-white/45 hover:text-[#ff578a] flex items-center justify-center transition-opacity"
+                          title="Hapus dari antrean"
+                          aria-label="Hapus dari antrean"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </TactileBounceButton>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </motion.div>
+          )}
+
+          {/* DENGAR BERSAMA */}
+          {activeTab === 'sync' && (
+            <motion.div
+              key="panel-sync"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={AURORA_SPRINGS.glass}
+              className="flex-1 overflow-y-auto p-4 space-y-4"
+            >
+              <div className="p-4 rounded-[18px] ios-card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-[14px] font-bold text-white">Dengar Bersama</div>
+                  {listenRoom.isActive && (
+                    <span className="text-[11px] font-mono-num text-[#47ebad] font-semibold">
+                      {listenRoom.peersCount} pendengar
+                    </span>
                   )}
                 </div>
-              );
-            })
-          )}
-        </div>
-      )}
+                <p className="text-[12px] text-white/60 leading-relaxed">{listenRoom.statusMessage}</p>
 
-      {/* DENGAR BERSAMA */}
-      {activeTab === 'sync' && (
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="p-4 rounded-[18px] ios-card space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="text-[14px] font-bold text-white">Dengar Bersama</div>
-              {listenRoom.isActive && (
-                <span className="text-[11px] font-mono-num text-[#47ebad] font-semibold">
-                  {listenRoom.peersCount} pendengar
-                </span>
-              )}
-            </div>
-            <p className="text-[12px] text-white/60 leading-relaxed">{listenRoom.statusMessage}</p>
-
-            {listenRoom.isActive ? (
-              <div className="space-y-2.5 pt-1">
-                <div className="p-3 rounded-[12px] bg-[#0c0d12] border border-white/[0.08] flex items-center justify-between">
-                  <div>
-                    <div className="text-[10.5px] text-white/45">Kode Ruang</div>
-                    <div className="font-mono-num text-[15px] font-bold text-[#6bdcff]">
-                      {listenRoom.roomCode}
+                {listenRoom.isActive ? (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="p-3 rounded-[12px] bg-[#0c0d12] border border-white/[0.08] flex items-center justify-between">
+                      <div>
+                        <div className="text-[10.5px] text-white/45">Kode Ruang</div>
+                        <div className="font-mono-num text-[15px] font-bold text-[#6bdcff]">
+                          {listenRoom.roomCode}
+                        </div>
+                        <div className="font-mono-num text-[11px] text-white/55">{listenRoom.hostAddress}</div>
+                      </div>
+                      <TactileGlassButton
+                        pressedScale={0.94}
+                        hoverLift={0}
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(`${listenRoom.hostAddress} | ${listenRoom.roomCode}`)
+                            .then(() => {
+                              setCopiedCode(true);
+                              if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                              copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1800);
+                            })
+                            .catch(() => undefined);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#212229] text-[11.5px] text-white flex items-center gap-1"
+                      >
+                        {copiedCode ? <Check className="w-3.5 h-3.5 text-[#47ebad]" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedCode ? 'Disalin' : 'Salin'}</span>
+                      </TactileGlassButton>
                     </div>
-                    <div className="font-mono-num text-[11px] text-white/55">{listenRoom.hostAddress}</div>
+                    <TactileGlassButton
+                      pressedScale={0.96}
+                      hoverLift={0}
+                      onClick={onLeaveRoom}
+                      className="w-full py-2 rounded-full bg-[#212229] hover:bg-[#ff578a]/20 text-[12.5px] font-semibold text-[#ff578a]"
+                    >
+                      Keluar dari Sesi
+                    </TactileGlassButton>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(`${listenRoom.hostAddress} | ${listenRoom.roomCode}`)
-                        .then(() => {
-                          setCopiedCode(true);
-                          if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                          copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1800);
-                        })
-                        .catch(() => undefined);
-                    }}
-                    className="aurora-press px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#212229] text-[11.5px] text-white flex items-center gap-1"
-                  >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-[#47ebad]" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedCode ? 'Disalin' : 'Salin'}</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={onLeaveRoom}
-                  className="aurora-press w-full py-2 rounded-full bg-[#212229] hover:bg-[#ff578a]/20 text-[12.5px] font-semibold text-[#ff578a]"
-                >
-                  Keluar dari Sesi
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={onHostRoom}
-                  className="aurora-press w-full py-2.5 rounded-full bg-white text-black font-semibold text-[13px]"
-                >
-                  Buat Ruang Host
-                </button>
+                ) : (
+                  <div className="space-y-3">
+                    <TactileGlassButton
+                      pressedScale={0.96}
+                      hoverLift={-1}
+                      onClick={onHostRoom}
+                      className="w-full py-2.5 rounded-full bg-white text-black font-semibold text-[13px]"
+                    >
+                      Buat Ruang Host
+                    </TactileGlassButton>
 
-                <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
-                  <div className="text-[12px] font-medium text-white/65">Gabung Ruang Teman</div>
-                  <input
-                    type="text"
-                    value={joinHost}
-                    onChange={(e) => setJoinHost(e.target.value)}
-                    placeholder="IP Host, misal 192.168.1.12:41729"
-                    className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="Kode Ruang, misal AUR-4821"
-                    className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none font-mono-num"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (joinHost.trim() && joinCode.trim()) {
-                        onJoinRoom(joinHost.trim(), joinCode.trim());
-                      }
-                    }}
-                    className="aurora-press w-full py-2 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white"
-                  >
-                    Gabung Sekarang
-                  </button>
-                </div>
+                    <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+                      <div className="text-[12px] font-medium text-white/65">Gabung Ruang Teman</div>
+                      <input
+                        type="text"
+                        aria-label="Alamat IP Host"
+                        value={joinHost}
+                        onChange={(e) => setJoinHost(e.target.value)}
+                        placeholder="IP Host, misal 192.168.1.12:41729"
+                        className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Kode Ruang"
+                        value={joinCode}
+                        onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                        placeholder="Kode Ruang, misal AUR-4821"
+                        className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none font-mono-num"
+                      />
+                      <TactileGlassButton
+                        pressedScale={0.96}
+                        hoverLift={0}
+                        onClick={() => {
+                          if (joinHost.trim() && joinCode.trim()) {
+                            onJoinRoom(joinHost.trim(), joinCode.trim());
+                          }
+                        }}
+                        className="w-full py-2 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white"
+                      >
+                        Gabung Sekarang
+                      </TactileGlassButton>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
-      )}
-    </aside>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.aside>
+    </LayoutGroup>
   );
 };

@@ -1,6 +1,8 @@
 import React from 'react';
+import { motion } from 'framer-motion';
 import { Home, Search, Music2, User, Heart, ListMusic, Plus } from 'lucide-react';
 import type { AppView, LocalPlaylist } from '../types/music';
+import { AURORA_SPRINGS, TactileBounceButton, TactileGlassButton } from './AuroraMotion';
 
 interface SidebarProps {
   activeView: AppView;
@@ -36,22 +38,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="w-[216px] shrink-0 h-full flex flex-col border-r border-white/[0.06] bg-[#09090d] px-3 py-4 gap-5 overflow-y-auto">
-      {/* Exact 4 Aurora iOS tabs — clean monochrome native rail */}
+      {/* Exact 4 Aurora iOS tabs with spring-gliding shared-element active pill */}
       <nav className="flex flex-col gap-1">
         {primaryNav.map((item) => (
-          <button
+          <TactileGlassButton
             key={item.id}
-            type="button"
+            pressedScale={0.965}
+            hoverLift={0}
+            showSpecularSheen={false}
             onClick={() => onSelectView(item.id)}
-            className={`aurora-press flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-[13.5px] text-left ${
+            className={`relative flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-[13.5px] text-left transition-colors ${
               item.active
-                ? 'bg-[#18191e] text-white font-semibold'
+                ? 'text-white font-semibold'
                 : 'text-white/65 hover:text-white hover:bg-white/[0.04] font-medium'
             }`}
           >
-            <span className={item.active ? 'text-white' : 'text-white/55'}>{item.icon}</span>
-            <span className="truncate">{item.label}</span>
-          </button>
+            {item.active && (
+              <motion.span
+                layoutId="sidebarActivePill"
+                transition={AURORA_SPRINGS.navLens}
+                className="absolute inset-0 rounded-[12px] bg-[#18191e] border border-white/[0.08]"
+              />
+            )}
+            <motion.span
+              animate={{ scale: item.active ? 1.05 : 1 }}
+              transition={AURORA_SPRINGS.tactileBounce}
+              className={`relative z-10 ${item.active ? 'text-white' : 'text-white/55'}`}
+            >
+              {item.icon}
+            </motion.span>
+            <span className="relative z-10 truncate">{item.label}</span>
+          </TactileGlassButton>
         ))}
       </nav>
 
@@ -61,20 +78,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex flex-col gap-1 flex-1 min-h-0">
         <div className="flex items-center justify-between px-3 pb-1.5">
           <span className="text-[11px] font-semibold text-white/45">Playlist</span>
-          <button
-            type="button"
+          <TactileBounceButton
             onClick={onCreatePlaylist}
             className="w-6 h-6 rounded-full hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center transition-colors"
             title="Buat Playlist Baru"
+            aria-label="Buat Playlist Baru"
           >
             <Plus className="w-3.5 h-3.5" />
-          </button>
+          </TactileBounceButton>
         </div>
 
-        <button
-          type="button"
+        <TactileGlassButton
+          pressedScale={0.97}
+          hoverLift={0}
           onClick={() => onSelectView('pustaka')}
-          className="aurora-press flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] hover:bg-white/[0.05] text-left"
+          className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] hover:bg-white/[0.05] text-left transition-colors"
         >
           <div className="w-8 h-8 rounded-[8px] bg-[#18191e] border border-white/[0.08] flex items-center justify-center shrink-0">
             <Heart className="w-3.5 h-3.5 text-[#ff578a] fill-[#ff578a]" />
@@ -83,14 +101,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="text-[12.5px] font-semibold text-white/90 truncate">Lagu Disukai</div>
             <div className="text-[11px] text-white/45 font-mono-num">{likedCount} lagu</div>
           </div>
-        </button>
+        </TactileGlassButton>
 
         {localPlaylists.map((pl) => (
-          <button
+          <TactileGlassButton
             key={pl.id}
-            type="button"
+            pressedScale={0.97}
+            hoverLift={0}
             onClick={() => onSelectLocalPlaylist(pl.id)}
-            className="aurora-press flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] hover:bg-white/[0.05] text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] hover:bg-white/[0.05] text-left transition-colors"
           >
             <div className="w-8 h-8 rounded-[8px] bg-[#18191e] border border-white/[0.06] flex items-center justify-center shrink-0">
               <ListMusic className="w-3.5 h-3.5 text-white/55" />
@@ -99,7 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-[12.5px] font-medium text-white/85 truncate">{pl.title}</div>
               <div className="text-[11px] text-white/45 font-mono-num">{pl.tracks.length} lagu</div>
             </div>
-          </button>
+          </TactileGlassButton>
         ))}
       </div>
     </aside>
