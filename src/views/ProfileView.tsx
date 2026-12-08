@@ -1,26 +1,36 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Flame,
-  Clock,
-  Music2,
-  LogIn,
+  History,
+  BarChart3,
+  Sliders,
+  Image as ImageIcon,
+  Users,
+  Settings,
+  ChevronRight,
+  UserCircle2,
+  RefreshCw,
   LogOut,
-  CheckCircle2,
-  Trophy,
+  KeyRound,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   upgradeArtworkURL,
+  type AppView,
   type PlayHistoryEntry,
   type Track,
   type TrackPlayStat,
   type YTMusicSessionSummary,
 } from '../types/music';
+import { StreakBannerCard } from '../components/StreakBannerCard';
 import { TrackRow } from '../components/TrackRow';
 
 interface ProfileViewProps {
+  mode: 'hub' | 'riwayat' | 'statistik';
   session: YTMusicSessionSummary;
   streakDays: number;
+  listenedToday: boolean;
   totalMinutes: number;
+  playbackRate: number;
   history: PlayHistoryEntry[];
   ytHistory: Track[];
   statsById: Record<string, TrackPlayStat>;
@@ -29,6 +39,8 @@ interface ProfileViewProps {
   likedIds: Set<string>;
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
+  onNavigate: (view: AppView) => void;
+  onOpenSyncPanel: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onPlayTrack: (track: Track, list: Track[]) => void;
@@ -39,9 +51,12 @@ interface ProfileViewProps {
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
+  mode,
   session,
   streakDays,
+  listenedToday,
   totalMinutes,
+  playbackRate,
   history,
   ytHistory,
   statsById,
@@ -50,6 +65,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   likedIds,
   offlineIds,
   downloadingIds,
+  onNavigate,
+  onOpenSyncPanel,
   onSignIn,
   onSignOut,
   onPlayTrack,
@@ -58,10 +75,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAddNext,
   onOpenPoster,
 }) => {
+  const [autoSync, setAutoSync] = useState(true);
+
   const topTracks = useMemo(() => {
     return Object.values(statsById)
       .sort((a, b) => b.playCount - a.playCount || b.totalSeconds - a.totalSeconds)
-      .slice(0, 6);
+      .slice(0, 12);
   }, [statsById]);
 
   const combinedHistory = useMemo(() => {
@@ -73,134 +92,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         out.push(t);
       }
     }
-    return out.slice(0, 20);
+    return out.slice(0, 40);
   }, [history, ytHistory]);
 
-  return (
-    <div className="p-6 space-y-6 pb-32">
-      {/* Account Sync Banner */}
-      <div className="p-6 rounded-3xl bg-gradient-to-br from-cyan-400/12 via-indigo-500/10 to-white/[0.02] border border-white/[0.10] flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-2xl font-extrabold text-cyan-200 overflow-hidden">
-            {session.profile?.avatarURL ? (
-              <img src={session.profile.avatarURL} alt="Avatar" className="w-full h-full object-cover" />
-            ) : (
-              (session.profile?.displayName?.[0] || 'A').toUpperCase()
-            )}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-extrabold text-white">
-                {session.isSignedIn ? session.profile?.displayName || 'Akun YouTube Music' : 'Mode Tamu Aurora'}
-              </h1>
-              {session.isSignedIn && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-300/30 text-[10px] font-bold text-emerald-200">
-                  <CheckCircle2 className="w-3 h-3" />
-                  Tersinkron
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-white/55 mt-1">
-              {session.isSignedIn
-                ? 'Riwayat YouTube Music, Lagu Disukai, dan Playlist tersinkron otomatis ke Smart Shuffle.'
-                : 'Masuk dengan akun Google / YouTube Music untuk menyinkronkan riwayat lagu & Smart Shuffle personal.'}
-            </p>
-          </div>
-        </div>
+  // Subview: Riwayat
+  if (mode === 'riwayat') {
+    return (
+      <div className="px-7 py-6 space-y-5 pb-12 max-w-[960px]">
+        <button
+          type="button"
+          onClick={() => onNavigate('kamu')}
+          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Kamu</span>
+        </button>
 
-        {session.isSignedIn ? (
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="tactile-btn px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-rose-500/20 border border-white/10 text-xs font-semibold text-white flex items-center gap-2"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Keluar Akun</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="tactile-btn px-4 py-2.5 rounded-xl bg-white text-[#080a10] text-xs font-bold flex items-center gap-2 shadow-lg"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>Masuk YouTube Music</span>
-          </button>
-        )}
-      </div>
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Riwayat</h1>
 
-      {/* Recap KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-300/25 flex items-center justify-center">
-            <Flame className="w-5 h-5 text-amber-300" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold font-mono-num text-white">{streakDays}</div>
-            <div className="text-xs text-white/50">Hari Berturut-turut</div>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-cyan-400/15 border border-cyan-300/25 flex items-center justify-center">
-            <Clock className="w-5 h-5 text-cyan-300" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold font-mono-num text-white">{totalMinutes}</div>
-            <div className="text-xs text-white/50">Menit Didengarkan</div>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-emerald-400/15 border border-emerald-300/25 flex items-center justify-center">
-            <Music2 className="w-5 h-5 text-emerald-300" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold font-mono-num text-white">{combinedHistory.length}</div>
-            <div className="text-xs text-white/50">Lagu di Riwayat Aktif</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Top Tracks */}
-      {topTracks.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Trophy className="w-4 h-4 text-amber-300" />
-            <span>Paling Sering Diputar (Rekap Kamu)</span>
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {topTracks.map((stat, idx) => (
-              <button
-                key={stat.track.id}
-                type="button"
-                onClick={() => onPlayTrack(stat.track, topTracks.map((s) => s.track))}
-                className="tactile-btn flex items-center gap-3 p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-left"
-              >
-                <span className="font-mono-num text-xs font-bold text-cyan-300 w-5">#{idx + 1}</span>
-                <img
-                  src={upgradeArtworkURL(stat.track.thumbnailURL, stat.track.id)}
-                  alt={stat.track.title}
-                  className="w-11 h-11 rounded-xl object-cover shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-white truncate">{stat.track.title}</div>
-                  <div className="text-[11px] text-white/50 truncate">{stat.track.artist}</div>
-                </div>
-                <span className="font-mono-num text-[11px] text-white/60 shrink-0">{stat.playCount}×</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Combined Play History */}
-      <section className="space-y-3">
-        <h2 className="text-base font-bold text-white">Riwayat Pemutaran & YouTube Music</h2>
-        <div className="rounded-2xl bg-white/[0.025] border border-white/[0.06] p-2">
+        <div className="space-y-0.5">
           {combinedHistory.length === 0 ? (
-            <div className="text-xs text-white/45 py-10 text-center">
-              Mulai putar lagu untuk mengisi riwayat & meningkatkan rekomendasi Smart Shuffle!
+            <div className="text-[13px] text-white/50 py-10 text-center">
+              Belum ada riwayat pemutaran.
             </div>
           ) : (
             combinedHistory.map((track, idx) => (
@@ -222,7 +135,251 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             ))
           )}
         </div>
-      </section>
+      </div>
+    );
+  }
+
+  // Subview: Statistik dan recap
+  if (mode === 'statistik') {
+    return (
+      <div className="px-7 py-6 space-y-6 pb-12 max-w-[960px]">
+        <button
+          type="button"
+          onClick={() => onNavigate('kamu')}
+          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Kamu</span>
+        </button>
+
+        <h1 className="text-[28px] font-bold tracking-tight text-white">Statistik dan recap</h1>
+
+        <StreakBannerCard streakDays={streakDays} listenedToday={listenedToday} />
+
+        {/* Clean single grouped metrics card */}
+        <div className="rounded-[18px] ios-card grid grid-cols-3 divide-x divide-white/[0.08]">
+          <div className="p-4">
+            <div className="text-[24px] font-bold font-mono-num text-white">{totalMinutes}</div>
+            <div className="text-[12px] text-white/55 mt-0.5">Menit didengarkan</div>
+          </div>
+          <div className="p-4">
+            <div className="text-[24px] font-bold font-mono-num text-white">{combinedHistory.length}</div>
+            <div className="text-[12px] text-white/55 mt-0.5">Lagu diputar</div>
+          </div>
+          <div className="p-4">
+            <div className="text-[24px] font-bold font-mono-num text-white">{streakDays}</div>
+            <div className="text-[12px] text-white/55 mt-0.5">Hari beruntun</div>
+          </div>
+        </div>
+
+        <section className="space-y-3">
+          <h2 className="text-[18px] font-bold text-white">Paling sering diputar</h2>
+          {topTracks.length === 0 ? (
+            <div className="text-[13px] text-white/50 py-8">Belum ada data pemutaran.</div>
+          ) : (
+            <div className="space-y-0.5">
+              {topTracks.map((stat, idx) => (
+                <TrackRow
+                  key={stat.track.id}
+                  track={stat.track}
+                  index={idx}
+                  isCurrent={currentTrack?.id === stat.track.id}
+                  isPlaying={isPlaying}
+                  isLiked={likedIds.has(stat.track.id)}
+                  isOffline={offlineIds.has(stat.track.id)}
+                  isDownloading={downloadingIds.has(stat.track.id)}
+                  onPlay={() =>
+                    onPlayTrack(
+                      stat.track,
+                      topTracks.map((s) => s.track)
+                    )
+                  }
+                  onToggleLike={() => onToggleLike(stat.track)}
+                  onDownload={() => onDownload(stat.track)}
+                  onAddNext={() => onAddNext(stat.track)}
+                  onOpenPoster={() => onOpenPoster(stat.track)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // Main Hub — Exact 1:1 port of Aurora iOS ProfileHubView (03_kamu_loupe.png)
+  const hubRows: Array<{
+    icon: React.ReactNode;
+    title: string;
+    badge?: string;
+    onClick: () => void;
+  }> = [
+    {
+      icon: <History className="w-[18px] h-[18px]" />,
+      title: 'Riwayat',
+      badge: String(combinedHistory.length),
+      onClick: () => onNavigate('riwayat'),
+    },
+    {
+      icon: <BarChart3 className="w-[18px] h-[18px]" />,
+      title: 'Statistik dan recap',
+      badge: `${totalMinutes} mnt`,
+      onClick: () => onNavigate('statistik'),
+    },
+    {
+      icon: <Sliders className="w-[18px] h-[18px]" />,
+      title: 'Ekualiser & Tempo / Pitch',
+      badge: playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(2)}x`,
+      onClick: () => onNavigate('audiofx'),
+    },
+    {
+      icon: <ImageIcon className="w-[18px] h-[18px]" />,
+      title: 'Poster & Story Studio',
+      badge: '8 template',
+      onClick: () => onNavigate('poster'),
+    },
+    {
+      icon: <Users className="w-[18px] h-[18px]" />,
+      title: 'Dengar Bersama',
+      badge: 'Wi-Fi LAN',
+      onClick: onOpenSyncPanel,
+    },
+    {
+      icon: <Settings className="w-[18px] h-[18px]" />,
+      title: 'Pengaturan lengkap',
+      onClick: () => onNavigate('settings'),
+    },
+  ];
+
+  return (
+    <div className="px-7 py-6 space-y-5 pb-12 max-w-[740px]">
+      {/* Exact Aurora iOS Kamu Header Row */}
+      <div className="flex items-center justify-between">
+        <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Kamu</h1>
+        <button
+          type="button"
+          onClick={() => onNavigate('settings')}
+          className="aurora-press w-10 h-10 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white flex items-center justify-center"
+          aria-label="Pengaturan"
+        >
+          <Settings className="w-[18px] h-[18px]" />
+        </button>
+      </div>
+
+      {/* Exact Aurora iOS Streak Banner */}
+      <StreakBannerCard
+        streakDays={streakDays}
+        listenedToday={listenedToday}
+        onClick={() => onNavigate('statistik')}
+      />
+
+      {/* Exact Aurora iOS Grouped Action Rows */}
+      <div className="rounded-[18px] ios-card overflow-hidden">
+        {hubRows.map((row, idx) => (
+          <React.Fragment key={row.title}>
+            <button
+              type="button"
+              onClick={row.onClick}
+              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+            >
+              <span className="w-7 flex items-center justify-center text-white/88 shrink-0">
+                {row.icon}
+              </span>
+              <span className="flex-1 text-[14.5px] font-medium text-white">{row.title}</span>
+              {row.badge && (
+                <span className="text-[12.5px] font-medium text-white/45 font-mono-num">
+                  {row.badge}
+                </span>
+              )}
+              <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+            </button>
+            {idx < hubRows.length - 1 && (
+              <div className="h-px bg-white/[0.08] ml-[54px]" />
+            )}
+          </React.Fragment>
+        ))}
+      </div>
+
+      {/* Exact Aurora iOS "YouTube Music" Account Sync Section */}
+      <div className="space-y-2.5 pt-1">
+        <div className="px-1 text-[12.5px] font-semibold text-white/65">YouTube Music</div>
+
+        <div className="rounded-[18px] ios-card overflow-hidden">
+          {/* Account Info */}
+          <div className="flex items-center gap-3.5 px-4 py-3.5">
+            {session.profile?.avatarURL ? (
+              <img
+                src={session.profile.avatarURL}
+                alt=""
+                className="w-11 h-11 rounded-full object-cover shrink-0 bg-[#212229]"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-white/85">
+                <UserCircle2 className="w-9 h-9" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-[14.5px] font-bold text-white truncate">
+                {session.isSignedIn ? session.profile?.displayName || 'Akun YouTube Music' : 'Masuk YouTube Music'}
+              </div>
+              <div className="text-[12.5px] text-white/60">
+                Sinkronkan lagu disukai, pustaka, dan playlist
+              </div>
+            </div>
+          </div>
+
+          <div className="h-px bg-white/[0.08] ml-[54px]" />
+
+          {/* Auto Sync Toggle (Exact Apple-sky #6bdcff pill) */}
+          <div className="flex items-center gap-3.5 px-4 py-3.5">
+            <span className="w-7 flex items-center justify-center text-white/85 shrink-0">
+              <RefreshCw className="w-[18px] h-[18px]" />
+            </span>
+            <span className="flex-1 text-[14.5px] font-medium text-white">
+              Sinkronisasi otomatis dengan akun
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoSync}
+              onClick={() => setAutoSync((v) => !v)}
+              className={`w-12 h-7 rounded-full p-0.5 transition-colors flex items-center ${
+                autoSync ? 'bg-[#6bdcff] justify-end' : 'bg-white/20 justify-start'
+              }`}
+            >
+              <span className="w-6 h-6 rounded-full bg-white shadow-sm block" />
+            </button>
+          </div>
+
+          <div className="h-px bg-white/[0.08] ml-[54px]" />
+
+          {/* Sign in / Sign out row */}
+          {session.isSignedIn ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+            >
+              <span className="w-7 flex items-center justify-center text-white/85 shrink-0">
+                <LogOut className="w-[18px] h-[18px]" />
+              </span>
+              <span className="flex-1 text-[14.5px] font-medium text-white">Keluar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-white/[0.04] text-left"
+            >
+              <span className="w-7 flex items-center justify-center text-[#6bdcff] shrink-0">
+                <KeyRound className="w-[18px] h-[18px]" />
+              </span>
+              <span className="flex-1 text-[14.5px] font-bold text-[#6bdcff]">Masuk dengan Google</span>
+              <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 };

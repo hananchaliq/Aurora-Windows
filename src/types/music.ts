@@ -3,9 +3,10 @@ export type AppView =
   | 'cari'
   | 'pustaka'
   | 'kamu'
+  | 'riwayat'
+  | 'statistik'
   | 'poster'
   | 'audiofx'
-  | 'liquidglass'
   | 'settings';
 
 export type RightPanelTab = 'lyrics' | 'chords' | 'queue' | 'sync';
@@ -145,34 +146,6 @@ export interface TrackPlayStat {
   totalSeconds: number;
   lastPlayedAt: number;
 }
-
-export interface LiquidGlassConfig {
-  refraction: number;
-  chromatic: number;
-  bezelWidth: number;
-  barBlur: number;
-  tintOpacity: number;
-  saturation: number;
-  loupePop: number;
-  jelly: number;
-  alwaysShowLens: boolean;
-  overLight: boolean;
-  labels: [string, string, string, string];
-}
-
-export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
-  refraction: 13,
-  chromatic: 6,
-  bezelWidth: 20,
-  barBlur: 7,
-  tintOpacity: 38,
-  saturation: 220,
-  loupePop: 1.06,
-  jelly: 0.70,
-  alwaysShowLens: false,
-  overLight: false,
-  labels: ['Beranda', 'Cari', 'Pustaka', 'Kamu'],
-};
 
 export const EQ_PRESETS: Record<AudioEQPresetId, { label: string; bands: [number, number, number, number, number] }> = {
   flat: { label: 'Flat (Original)', bands: [0, 0, 0, 0, 0] },

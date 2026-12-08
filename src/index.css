@@ -4,12 +4,16 @@
 
 :root {
   color-scheme: dark;
-  --obsidian-bg: #06070b;
-  --obsidian-surface: #0e1017;
-  --obsidian-elevated: #141722;
-  --aurora-cyan: #5ce1e6;
-  --aurora-mint: #6ef3c5;
-  --aurora-iris: #8c7bff;
+  --aurora-bg: #050508;
+  --aurora-sidebar: #09090d;
+  --aurora-card: #18191e;
+  --aurora-card-elevated: #212229;
+  --aurora-bar: #0c0d12;
+  --aurora-hairline: rgba(255, 255, 255, 0.08);
+  --aurora-sky: #6bdcff;
+  --aurora-rose: #ff578a;
+  --aurora-mint: #47ebad;
+  --aurora-flame: #ff7038;
 }
 
 * {
@@ -24,19 +28,17 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: var(--obsidian-bg);
-  color: #f4f6fb;
-  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background-color: var(--aurora-bg);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
 .font-mono-num {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* Electron frameless drag region */
 .titlebar-drag {
   -webkit-app-region: drag;
 }
@@ -44,25 +46,28 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* Tactile living micro-interaction */
-.tactile-btn {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 220ms ease,
-    color 180ms ease;
+/* Quiet native tactile press (no floating hover jump) */
+.aurora-press {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
 }
-.tactile-btn:hover {
-  transform: translateY(-1px);
-}
-.tactile-btn:active {
-  transform: scale(0.95);
+.aurora-press:active {
+  transform: scale(0.97);
 }
 
-/* Custom thin obsidian scrollbar */
+/* Clean Aurora iOS card surface */
+.ios-card {
+  background-color: var(--aurora-card);
+  border: 1px solid var(--aurora-hairline);
+}
+
+/* Custom minimal dark scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -72,49 +77,32 @@ body,
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.25);
 }
 
-/* Liquid Glass surface helper */
-.aurora-glass-panel {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.055) 0%,
-    rgba(16, 18, 28, 0.72) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 20px 50px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(22px) saturate(160%);
-}
-
-/* Range slider crisp styling */
+/* Minimal Apple-style range slider */
 input[type='range'].aurora-slider {
   -webkit-appearance: none;
   appearance: none;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 9999px;
-  height: 5px;
+  height: 4px;
   outline: none;
+  cursor: pointer;
 }
 input[type='range'].aurora-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 9999px;
   background: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   cursor: pointer;
-  transition: transform 140ms ease;
-}
-input[type='range'].aurora-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tactile-btn {
+  .aurora-press {
     transition: none;
   }
 }

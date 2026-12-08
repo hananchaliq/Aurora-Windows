@@ -1,199 +1,531 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Minimize2,
+  ChevronDown,
+  MoreHorizontal,
   Play,
   Pause,
   SkipBack,
   SkipForward,
   Heart,
-  Sparkles,
   Shuffle,
+  Sparkles,
+  Repeat,
+  Repeat1,
+  MessageSquareQuote,
+  Image as ImageIcon,
+  Users,
+  Sliders,
+  Download,
+  Check,
+  Loader2,
+  ListMusic,
 } from 'lucide-react';
 import {
   formatDuration,
   upgradeArtworkURL,
+  type LyricsTranslateLang,
+  type RepeatMode,
   type ShuffleMode,
   type Track,
   type TrackLyrics,
 } from '../types/music';
 import { findActiveLyricIndex } from '../core/lrcParser';
-import { AudioVisualizer } from '../components/AudioVisualizer';
+import {
+  generateChordChart,
+  recommendedEasySetting,
+  transposeChord,
+} from '../core/guitarChordService';
+
+type CenterMode = 'cover' | 'lyrics' | 'chords';
 
 interface FullscreenCinemaViewProps {
   track: Track | null;
   lyrics: TrackLyrics | null;
+  translateLang: LyricsTranslateLang;
+  translatedLines: string[] | null;
+  isTranslatingLyrics: boolean;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
+  streamBadge: string;
   isLiked: boolean;
+  isOffline: boolean;
+  isDownloading: boolean;
   shuffleMode: ShuffleMode;
+  repeatMode: RepeatMode;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
   onToggleLike: () => void;
   onCycleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onBeginSeek: (sec: number) => void;
   onSeekTo: (sec: number) => void;
+  onTranslateChange: (lang: LyricsTranslateLang) => void;
+  onDownloadOffline: () => void;
+  onOpenPoster: () => void;
+  onOpenAudioFX: () => void;
+  onOpenQueue: () => void;
+  onOpenSync: () => void;
 }
 
+/**
+ * Exact 1:1 port of Aurora iOS FullPlayerView (05_player.png) adapted cleanly to Desktop
+ */
 export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   track,
   lyrics,
+  translateLang,
+  translatedLines,
+  isTranslatingLyrics,
   isPlaying,
   currentTime,
   duration,
+  streamBadge,
   isLiked,
+  isOffline,
+  isDownloading,
   shuffleMode,
+  repeatMode,
   onClose,
   onTogglePlay,
   onPrev,
   onNext,
   onToggleLike,
   onCycleShuffle,
+  onCycleRepeat,
+  onBeginSeek,
   onSeekTo,
+  onTranslateChange,
+  onDownloadOffline,
+  onOpenPoster,
+  onOpenAudioFX,
+  onOpenQueue,
+  onOpenSync,
 }) => {
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [centerMode, setCenterMode] = useState<CenterMode>('cover');
+  const [transpose, setTranspose] = useState(0);
+  const [capo, setCapo] = useState(0);
+  const scrubValRef = useRef(currentTime);
+
+  useEffect(() => {
+    setTranspose(0);
+    setCapo(0);
+  }, [track?.id]);
+
   const activeIdx = useMemo(() => {
     if (!lyrics || !lyrics.isSynced) return -1;
     return findActiveLyricIndex(lyrics.lines, currentTime);
   }, [lyrics, currentTime]);
 
+  const chordSheet = useMemo(() => {
+    if (!track) return null;
+    return generateChordChart(track, lyrics);
+  }, [track, lyrics]);
+
   if (!track) return null;
   const art = upgradeArtworkURL(track.thumbnailURL, track.id);
+  const safeDur = Math.max(1, duration || track.durationSeconds || 1);
+  const progressPct = Math.max(0, Math.min(100, (currentTime / safeDur) * 100));
+  const remaining = Math.max(0, safeDur - currentTime);
+  const effectiveShift = transpose - capo;
 
   return (
-    <div className="fixed inset-0 z-[70] bg-[#05060a] flex flex-col overflow-hidden">
-      {/* Ambient blurred artwork backdrop */}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pemutar Layar Penuh"
+      className="fixed inset-0 z-[70] bg-[#08080a] flex flex-col overflow-hidden"
+    >
+      {/* Ambient album-colored dark backdrop matching 05_player.png */}
       {art && (
         <img
           src={art}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover scale-125 blur-[90px] opacity-35 pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover scale-125 blur-[110px] opacity-40 pointer-events-none"
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/45 to-black/85 pointer-events-none" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(10,10,12,0.45) 0%, rgba(10,10,12,0.58) 55%, rgba(8,8,10,0.92) 100%)',
+        }}
+      />
 
-      {/* Top bar */}
-      <div className="relative z-10 flex items-center justify-between px-8 py-5">
-        <div className="text-xs font-mono-num uppercase tracking-[0.18em] text-white/60">
-          Aurora Cinema • Ad-Free Hi-Res
-        </div>
+      {/* Exact Aurora iOS Top Bar */}
+      <div className="relative z-10 flex items-center justify-between px-8 pt-6 pb-3 max-w-[780px] w-full mx-auto">
         <button
           type="button"
           onClick={onClose}
-          className="tactile-btn px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white flex items-center gap-2"
+          className="aurora-press w-11 h-11 rounded-full bg-white/[0.10] hover:bg-white/[0.16] border border-white/[0.12] flex items-center justify-center text-white"
+          aria-label="Tutup pemutar"
         >
-          <Minimize2 className="w-4 h-4" />
-          <span>Keluar Layar Penuh</span>
+          <ChevronDown className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenAudioFX();
+          }}
+          className="aurora-press px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] flex items-center gap-2"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-[#6bdcff]" />
+          <span className="text-[11px] font-bold tracking-[0.08em] text-white/95 uppercase">
+            {streamBadge}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenPoster();
+          }}
+          className="aurora-press w-11 h-11 rounded-full bg-white/[0.10] hover:bg-white/[0.16] border border-white/[0.12] flex items-center justify-center text-white"
+          title="Poster & Story Lirik"
+        >
+          <MoreHorizontal className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Center 2-column Cinema Stage */}
-      <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-2 items-center gap-12 px-10 pb-10 max-w-6xl w-full mx-auto overflow-hidden">
-        {/* Left: 3D Interactive Artwork + Transport */}
-        <div className="flex flex-col items-center gap-6">
-          <div
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              const nx = (e.clientX - r.left) / r.width - 0.5;
-              const ny = (e.clientY - r.top) / r.height - 0.5;
-              setTilt({ rx: -ny * 14, ry: nx * 14 });
-            }}
-            onPointerLeave={() => setTilt({ rx: 0, ry: 0 })}
-            style={{
-              transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-              transition: 'transform 180ms ease-out',
-            }}
-            className="w-72 h-72 sm:w-80 sm:h-80 rounded-[32px] overflow-hidden shadow-[0_36px_90px_rgba(0,0,0,0.75)] border border-white/20"
-          >
-            <img src={art} alt={track.title} className="w-full h-full object-cover" />
-          </div>
-
-          <div className="text-center space-y-1 max-w-md">
-            <h2 className="text-2xl font-extrabold text-white tracking-tight">{track.title}</h2>
-            <p className="text-sm text-white/65">{track.artist}</p>
-          </div>
-
-          <div className="w-full max-w-md space-y-3">
-            <AudioVisualizer isPlaying={isPlaying} barCount={32} height={28} />
-            <div className="flex items-center gap-3">
-              <span className="font-mono-num text-xs text-white/55">{formatDuration(currentTime)}</span>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(1, duration)}
-                value={currentTime}
-                onChange={(e) => onSeekTo(parseFloat(e.target.value))}
-                className="aurora-slider flex-1"
-              />
-              <span className="font-mono-num text-xs text-white/55">{formatDuration(duration)}</span>
-            </div>
-            <div className="flex items-center justify-center gap-5 pt-1">
+      {/* Exact Aurora iOS Segmented Pill: Cover | Lirik | Chord */}
+      <div className="relative z-10 flex justify-center pb-4">
+        <div className="inline-flex items-center p-1 rounded-full bg-white/[0.09] border border-white/[0.12]">
+          {([
+            { id: 'cover', label: 'Cover' },
+            { id: 'lyrics', label: 'Lirik' },
+            { id: 'chords', label: 'Chord' },
+          ] as Array<{ id: CenterMode; label: string }>).map((tab) => {
+            const active = centerMode === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                onClick={onCycleShuffle}
-                className={`tactile-btn p-2 rounded-full ${
-                  shuffleMode === 'smart'
-                    ? 'text-emerald-300 bg-emerald-400/15'
-                    : shuffleMode === 'standard'
-                      ? 'text-cyan-300'
-                      : 'text-white/55 hover:text-white'
+                onClick={() => setCenterMode(tab.id)}
+                className={`px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors ${
+                  active ? 'bg-white text-black' : 'text-white/75 hover:text-white'
                 }`}
               >
-                {shuffleMode === 'smart' ? <Sparkles className="w-5 h-5" /> : <Shuffle className="w-5 h-5" />}
+                {tab.label}
               </button>
-              <button type="button" onClick={onPrev} className="tactile-btn text-white/80 hover:text-white p-2">
-                <SkipBack className="w-6 h-6 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                className="tactile-btn w-14 h-14 rounded-full bg-white text-[#080a10] flex items-center justify-center shadow-2xl"
-              >
-                {isPlaying ? <Pause className="w-6 h-6 fill-current" /> : <Play className="w-6 h-6 fill-current ml-0.5" />}
-              </button>
-              <button type="button" onClick={onNext} className="tactile-btn text-white/80 hover:text-white p-2">
-                <SkipForward className="w-6 h-6 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleLike}
-                className={`tactile-btn p-2 rounded-full ${isLiked ? 'text-rose-400' : 'text-white/55 hover:text-white'}`}
-              >
-                <Heart className={`w-5 h-5 ${isLiked ? 'fill-rose-400' : ''}`} />
-              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Center Stage */}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-8 max-w-[680px] w-full mx-auto">
+        {centerMode === 'cover' && (
+          <div className="w-full max-w-[360px] aspect-square rounded-[22px] overflow-hidden shadow-[0_28px_70px_rgba(0,0,0,0.65)] bg-[#18191e]">
+            <img src={art} alt={track.title} className="w-full h-full object-cover" />
+          </div>
+        )}
+
+        {centerMode === 'lyrics' && (
+          <div className="w-full h-full flex flex-col overflow-hidden">
+            <div className="flex justify-center gap-1.5 pb-3">
+              {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => onTranslateChange(lang)}
+                  className={`px-3 py-1 rounded-full text-[11.5px] font-semibold ${
+                    translateLang === lang
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.08] text-white/70 hover:text-white'
+                  }`}
+                >
+                  {lang === 'off' ? 'Asli' : lang === 'id' ? 'Indonesia' : 'English'}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-4 px-2 py-2">
+              {lyrics && lyrics.lines.length > 0 ? (
+                lyrics.lines.map((line, idx) => {
+                  const active = idx === activeIdx;
+                  return (
+                    <button
+                      key={line.id}
+                      type="button"
+                      onClick={() => {
+                        if (line.timeSeconds !== null) onSeekTo(line.timeSeconds);
+                      }}
+                      className="block w-full text-left"
+                    >
+                      <div
+                        className={`transition-colors leading-snug ${
+                          active
+                            ? 'text-[26px] font-bold text-white'
+                            : 'text-[20px] font-semibold text-white/40 hover:text-white/75'
+                        }`}
+                      >
+                        {line.text}
+                      </div>
+                      {translateLang !== 'off' && (
+                        <div className="text-[13.5px] text-[#6bdcff] mt-1">
+                          {isTranslatingLyrics ? 'Menerjemahkan...' : translatedLines?.[idx] || ''}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              ) : (
+                <div className="text-center text-[15px] text-white/50 py-16">
+                  Lirik sinkron belum tersedia untuk lagu ini.
+                </div>
+              )}
             </div>
           </div>
-        </div>
+        )}
 
-        {/* Right: Large Karaoke Lyrics Stage */}
-        <div className="hidden lg:flex flex-col h-[520px] overflow-y-auto pr-4 space-y-4">
-          {lyrics && lyrics.lines.length > 0 ? (
-            lyrics.lines.map((line, idx) => {
-              const active = idx === activeIdx;
-              return (
+        {centerMode === 'chords' && chordSheet && (
+          <div className="w-full h-full flex flex-col overflow-hidden space-y-3">
+            <div className="flex items-center justify-between text-[13px] px-1">
+              <span className="text-white/75">
+                Nada Dasar:{' '}
+                <strong className="text-white">
+                  {transposeChord(chordSheet.detectedKey, effectiveShift)}
+                </strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTranspose((t) => Math.max(-6, t - 1))}
+                  className="px-2.5 py-1 rounded-full bg-white/[0.10] text-white text-xs"
+                >
+                  Transpose -
+                </button>
+                <span className="font-mono-num text-xs text-white/80">{transpose}</span>
+                <button
+                  type="button"
+                  onClick={() => setTranspose((t) => Math.min(6, t + 1))}
+                  className="px-2.5 py-1 rounded-full bg-white/[0.10] text-white text-xs"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const easy = recommendedEasySetting(chordSheet.detectedKey, chordSheet.isMinorKey);
+                    setTranspose(easy.transpose);
+                    setCapo(easy.capo);
+                  }}
+                  className="px-3 py-1 rounded-full bg-white text-black text-xs font-semibold"
+                >
+                  Kunci Mudah (Capo {capo})
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {chordSheet.lines.map((line) => (
                 <button
                   key={line.id}
                   type="button"
                   onClick={() => {
                     if (line.timeSeconds !== null) onSeekTo(line.timeSeconds);
                   }}
-                  className={`text-left transition-all duration-300 ${
-                    active
-                      ? 'text-3xl font-extrabold text-white scale-[1.01]'
-                      : 'text-xl font-bold text-white/35 hover:text-white/70'
-                  }`}
+                  className="w-full text-left p-3 rounded-[14px] bg-white/[0.07] hover:bg-white/[0.11]"
                 >
-                  {line.text}
+                  <div className="flex gap-2 mb-1">
+                    {line.segments
+                      .filter((s) => s.chord)
+                      .map((s, i) => (
+                        <span key={i} className="font-mono-num text-[13px] font-bold text-[#6bdcff]">
+                          {transposeChord(s.chord!, effectiveShift)}
+                        </span>
+                      ))}
+                  </div>
+                  <div className="text-[14px] text-white/90">
+                    {line.segments.map((s) => s.words).join('')}
+                  </div>
                 </button>
-              );
-            })
-          ) : (
-            <div className="my-auto text-lg font-semibold text-white/40">
-              Lirik sinkron tidak tersedia untuk lagu ini.
+              ))}
             </div>
-          )}
+          </div>
+        )}
+      </div>
+
+      {/* Exact Aurora iOS Bottom Metadata + Scrubber + Transport + 6-Icon Utility Capsule */}
+      <div className="relative z-10 w-full max-w-[540px] mx-auto px-6 pt-4 pb-7 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-[22px] font-bold text-white truncate leading-tight">{track.title}</h2>
+            <p className="text-[15px] text-white/65 truncate">{track.artist}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleLike}
+            className="aurora-press w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.10] flex items-center justify-center shrink-0"
+          >
+            <Heart
+              className={`w-5 h-5 ${isLiked ? 'text-[#ff578a] fill-[#ff578a]' : 'text-white/80'}`}
+            />
+          </button>
+        </div>
+
+        {/* Exact Aurora iOS Scrubber */}
+        <div className="space-y-1.5">
+          <div className="relative h-2 flex items-center">
+            <div className="w-full h-[5px] rounded-full bg-white/[0.18] overflow-hidden pointer-events-none">
+              <div
+                style={{ width: `${progressPct}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-white to-[#6bdcff]"
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={safeDur}
+              step={0.5}
+              value={currentTime}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                scrubValRef.current = v;
+                onBeginSeek(v);
+              }}
+              onPointerUp={() => onSeekTo(scrubValRef.current)}
+              onKeyUp={() => onSeekTo(scrubValRef.current)}
+              className="absolute inset-0 w-full opacity-0 cursor-pointer"
+              aria-label="Posisi lagu"
+            />
+          </div>
+          <div className="flex justify-between font-mono-num text-[12px] text-white/60">
+            <span>{formatDuration(currentTime)}</span>
+            <span>-{formatDuration(remaining)}</span>
+          </div>
+        </div>
+
+        {/* Exact Aurora iOS Transport Row */}
+        <div className="flex items-center justify-between px-2">
+          <button
+            type="button"
+            onClick={onCycleShuffle}
+            className={`aurora-press relative w-10 h-10 rounded-full flex items-center justify-center ${
+              shuffleMode === 'smart'
+                ? 'text-[#47ebad]'
+                : shuffleMode === 'standard'
+                  ? 'text-[#6bdcff]'
+                  : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <Shuffle className="w-5 h-5" />
+            {shuffleMode === 'smart' && <Sparkles className="w-3 h-3 absolute top-1 right-1" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onPrev}
+            className="aurora-press w-11 h-11 rounded-full text-white flex items-center justify-center"
+          >
+            <SkipBack className="w-7 h-7 fill-current" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="aurora-press w-[64px] h-[64px] rounded-full bg-white text-black shadow-[0_0_32px_rgba(255,255,255,0.22)] flex items-center justify-center"
+          >
+            {isPlaying ? (
+              <Pause className="w-7 h-7 fill-current" />
+            ) : (
+              <Play className="w-7 h-7 fill-current ml-1" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onNext}
+            className="aurora-press w-11 h-11 rounded-full text-white flex items-center justify-center"
+          >
+            <SkipForward className="w-7 h-7 fill-current" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onCycleRepeat}
+            className={`aurora-press w-10 h-10 rounded-full flex items-center justify-center ${
+              repeatMode !== 'off' ? 'text-[#6bdcff]' : 'text-white/75 hover:text-white'
+            }`}
+          >
+            {repeatMode === 'one' ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
+          </button>
+        </div>
+
+        {/* Exact Aurora iOS 6-Icon Bottom Utility Capsule (matching 05_player.png!) */}
+        <div className="flex items-center justify-between px-5 py-2.5 rounded-full bg-white/[0.08] border border-white/[0.11]">
+          <button
+            type="button"
+            onClick={() => setCenterMode(centerMode === 'lyrics' ? 'cover' : 'lyrics')}
+            className={`aurora-press p-1.5 ${centerMode === 'lyrics' ? 'text-[#6bdcff]' : 'text-white/80 hover:text-white'}`}
+            title="Lirik"
+          >
+            <MessageSquareQuote className="w-[19px] h-[19px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenPoster();
+            }}
+            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            title="Poster Studio"
+          >
+            <ImageIcon className="w-[19px] h-[19px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenSync();
+            }}
+            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            title="Dengar Bersama"
+          >
+            <Users className="w-[19px] h-[19px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAudioFX();
+            }}
+            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            title="Ekualiser & Tempo"
+          >
+            <Sliders className="w-[19px] h-[19px]" />
+          </button>
+          <button
+            type="button"
+            disabled={isOffline || isDownloading}
+            onClick={onDownloadOffline}
+            className={`aurora-press p-1.5 ${isOffline ? 'text-[#47ebad]' : 'text-white/80 hover:text-white'}`}
+            title={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
+          >
+            {isDownloading ? (
+              <Loader2 className="w-[19px] h-[19px] animate-spin text-[#6bdcff]" />
+            ) : isOffline ? (
+              <Check className="w-[19px] h-[19px]" />
+            ) : (
+              <Download className="w-[19px] h-[19px]" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenQueue();
+            }}
+            className="aurora-press p-1.5 text-white/80 hover:text-white"
+            title="Antrean"
+          >
+            <ListMusic className="w-[19px] h-[19px]" />
+          </button>
         </div>
       </div>
     </div>

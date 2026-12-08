@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { auroraEngine, type AuroraPlayerSnapshot } from './core/audioEngine';
 import {
-  upgradeArtworkURL,
   type AppView,
   type CollectionDetail,
   type MusicCollectionItem,
@@ -10,15 +9,13 @@ import {
 } from './types/music';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
-import { LiquidGlassDock } from './components/LiquidGlassDock';
+import { PlayerBar } from './components/PlayerBar';
 import { RightNowPlayingPanel } from './components/RightNowPlayingPanel';
-import { FloatingLyricsCapsule } from './components/FloatingLyricsCapsule';
 import { HomeView } from './views/HomeView';
 import { SearchView } from './views/SearchView';
 import { LibraryView } from './views/LibraryView';
 import { ProfileView } from './views/ProfileView';
 import { AudioFXView } from './views/AudioFXView';
-import { LiquidGlassSettingsView } from './views/LiquidGlassSettingsView';
 import { PosterStudioView } from './views/PosterStudioView';
 import { FullscreenCinemaView } from './views/FullscreenCinemaView';
 import { SettingsView } from './views/SettingsView';
@@ -28,31 +25,64 @@ import { DEMO_TRACKS } from './core/demoFallback';
 export const App: React.FC = () => {
   const [snap, setSnap] = useState<AuroraPlayerSnapshot>(() => auroraEngine.getSnapshot());
   const [activeView, setActiveView] = useState<AppView>('beranda');
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  // Closed by default so Beranda / Cari / Pustaka / Kamu breathe cleanly without an empty black panel!
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('lyrics');
-  const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocalPlaylistId, setSelectedLocalPlaylistId] = useState<string | null>(null);
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetail | null>(null);
   const [isLoadingCollection, setIsLoadingCollection] = useState(false);
   const [posterTargetTrack, setPosterTargetTrack] = useState<Track | null>(null);
+  const collectionReqGenRef = useRef(0);
 
   useEffect(() => auroraEngine.subscribe(setSnap), []);
 
-  // Desktop keyboard shortcuts (reads live snapshot without re-subscribing every tick)
+  // Support hash route preview triggers for automated screenshot capture (?view=beranda|cari|pustaka|kamu|player|poster|audiofx|settings)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get('view');
+    if (!v) return;
+    if (v === 'player') {
+      setFullPlayerOpen(true);
+    } else if (v === 'lyrics') {
+      setRightPanelOpen(true);
+      setRightPanelTab('lyrics');
+    } else if (
+      v === 'beranda' ||
+      v === 'cari' ||
+      v === 'pustaka' ||
+      v === 'kamu' ||
+      v === 'riwayat' ||
+      v === 'statistik' ||
+      v === 'poster' ||
+      v === 'audiofx' ||
+      v === 'settings'
+    ) {
+      setActiveView(v);
+    }
+  }, []);
+
+  // Desktop keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        setSpotifyModalOpen(false);
+        setFullPlayerOpen(false);
+        return;
+      }
+      if (spotifyModalOpen) return;
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        tag === 'BUTTON' ||
-        tag === 'A' ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        (e.code === 'Space' && (tag === 'BUTTON' || tag === 'A'))
       ) {
         return;
       }
@@ -61,7 +91,9 @@ export const App: React.FC = () => {
         e.preventDefault();
         auroraEngine.togglePlayPause();
       } else if (e.key === 'f' || e.key === 'F') {
-        setCinemaOpen((prev) => !prev);
+        if (auroraEngine.getSnapshot().currentTrack) {
+          setFullPlayerOpen((prev) => !prev);
+        }
       } else if (e.key === 'm' || e.key === 'M') {
         auroraEngine.toggleMute();
       } else if (e.key === 'ArrowRight') {
@@ -70,18 +102,25 @@ export const App: React.FC = () => {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         auroraEngine.commitSeek(Math.max(0, auroraEngine.getSnapshot().currentTime - 10));
-      } else if (e.key === 'Escape') {
-        setCinemaOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [spotifyModalOpen]);
 
   const likedIds = useMemo(() => new Set(snap.likedTracks.map((t) => t.id)), [snap.likedTracks]);
   const offlineIds = useMemo(() => new Set(snap.offlineTracks.map((r) => r.id)), [snap.offlineTracks]);
   const downloadingIds = useMemo(() => new Set(snap.downloadingIds), [snap.downloadingIds]);
   const smartInjectedIDs = useMemo(() => new Set(snap.smartInjectedTrackIDs), [snap.smartInjectedTrackIDs]);
+
+  const recentlyPlayed = useMemo(() => snap.history.map((h) => h.track), [snap.history]);
+  const topStats = useMemo(
+    () =>
+      Object.values(snap.statsById).sort(
+        (a, b) => b.playCount - a.playCount || b.totalSeconds - a.totalSeconds
+      ),
+    [snap.statsById]
+  );
 
   const handleOpenCollection = async (item: MusicCollectionItem) => {
     setActiveView('beranda');
@@ -89,14 +128,15 @@ export const App: React.FC = () => {
       setSelectedCollection({ item, tracks: DEMO_TRACKS });
       return;
     }
+    const gen = ++collectionReqGenRef.current;
     setIsLoadingCollection(true);
     try {
       const detail = await window.auroraAPI.yt.getCollection(item.browseId, item);
-      setSelectedCollection(detail);
+      if (gen === collectionReqGenRef.current) setSelectedCollection(detail);
     } catch {
-      setSelectedCollection({ item, tracks: [] });
+      if (gen === collectionReqGenRef.current) setSelectedCollection({ item, tracks: [] });
     } finally {
-      setIsLoadingCollection(false);
+      if (gen === collectionReqGenRef.current) setIsLoadingCollection(false);
     }
   };
 
@@ -105,23 +145,18 @@ export const App: React.FC = () => {
     setActiveView('poster');
   };
 
-  const ambientArt = snap.currentTrack
-    ? upgradeArtworkURL(snap.currentTrack.thumbnailURL, snap.currentTrack.id)
-    : '';
+  const handleOpenPanelTab = (tab: RightPanelTab) => {
+    if (rightPanelOpen && rightPanelTab === tab) {
+      setRightPanelOpen(false);
+    } else {
+      setRightPanelTab(tab);
+      setRightPanelOpen(true);
+    }
+  };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#06070b] text-white overflow-hidden relative">
-      {/* Subtle album-reactive ambient top atmosphere (safe <img> element, zero CSS url() injection) */}
-      {ambientArt && (
-        <img
-          src={ambientArt}
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 w-full h-[360px] object-cover opacity-20 blur-[90px] scale-110 transition-all duration-1000"
-        />
-      )}
-
-      {/* Custom Frameless Title Bar */}
+    <div className="h-screen w-screen flex flex-col bg-[#050508] text-white overflow-hidden">
+      {/* Clean Solid TitleBar */}
       <TitleBar
         searchQuery={searchQuery}
         onSearchChange={(q) => {
@@ -132,37 +167,24 @@ export const App: React.FC = () => {
           setSearchQuery(q);
           setActiveView('cari');
         }}
-        onOpenSpotifyImport={() => setSpotifyModalOpen(true)}
         session={snap.session}
-        onSignInClick={() => void auroraEngine.signInYouTubeMusic()}
         onOpenProfile={() => setActiveView('kamu')}
       />
 
-      {/* Dynamic Island Floating Lyrics Capsule */}
-      <FloatingLyricsCapsule
-        visible={snap.floatingLyricsEnabled}
-        track={snap.currentTrack}
-        lyrics={snap.lyrics}
-        currentTime={snap.currentTime}
-        isPlaying={snap.isPlaying}
-        onClose={() => auroraEngine.setFloatingLyricsEnabled(false)}
-      />
-
-      {/* 3-Column Desktop Shell */}
-      <div className="flex-1 flex min-h-0 relative z-10">
+      {/* Clean Desktop Workspace */}
+      <div className="flex-1 flex min-h-0">
         <Sidebar
           activeView={activeView}
           onSelectView={(v) => {
             setActiveView(v);
-            if (v !== 'beranda') setSelectedCollection(null);
+            setSelectedCollection(null);
+            if (v === 'pustaka') setSelectedLocalPlaylistId(null);
             if (v !== 'poster') setPosterTargetTrack(null);
           }}
-          liquidGlass={snap.liquidGlass}
-          streakDays={snap.streakDays}
           likedCount={snap.likedTracks.length}
           localPlaylists={snap.localPlaylists}
           onCreatePlaylist={() => {
-            const pl = auroraEngine.createLocalPlaylist(`Mix Aurora #${snap.localPlaylists.length + 1}`);
+            const pl = auroraEngine.createLocalPlaylist(`Playlist #${snap.localPlaylists.length + 1}`);
             setSelectedLocalPlaylistId(pl.id);
             setActiveView('pustaka');
           }}
@@ -172,14 +194,14 @@ export const App: React.FC = () => {
           }}
         />
 
-        {/* Center Main Workspace */}
-        <main className="flex-1 min-w-0 h-full overflow-y-auto">
+        <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#050508]">
           {activeView === 'beranda' && (
             <HomeView
               shelves={snap.homeShelves}
               isLoading={snap.isLoadingHome}
               streakDays={snap.streakDays}
-              totalMinutes={snap.totalMinutesListened}
+              listenedToday={snap.totalMinutesListened > 0 || snap.history.length > 0}
+              recentlyPlayed={recentlyPlayed}
               currentTrack={snap.currentTrack}
               isPlaying={snap.isPlaying}
               likedIds={likedIds}
@@ -188,6 +210,7 @@ export const App: React.FC = () => {
               selectedCollection={selectedCollection}
               isLoadingCollection={isLoadingCollection}
               onRefresh={() => void auroraEngine.refreshHomeAndAccount()}
+              onOpenStats={() => setActiveView('statistik')}
               onOpenCollection={(item) => void handleOpenCollection(item)}
               onCloseCollection={() => setSelectedCollection(null)}
               onPlayTrack={(track, list, src) => void auroraEngine.playTrack(track, list, src)}
@@ -208,12 +231,14 @@ export const App: React.FC = () => {
               onQueryChange={setSearchQuery}
               currentTrack={snap.currentTrack}
               isPlaying={snap.isPlaying}
+              recentlyPlayed={recentlyPlayed}
+              topStats={topStats}
               likedTracks={snap.likedTracks}
               offlineTracks={snap.offlineTracks}
               likedIds={likedIds}
               offlineIds={offlineIds}
               downloadingIds={downloadingIds}
-              onPlayTrack={(track, list) => void auroraEngine.playTrack(track, list, 'search')}
+              onPlayTrack={(track, list, src) => void auroraEngine.playTrack(track, list, src)}
               onOpenCollection={(item) => void handleOpenCollection(item)}
               onToggleLike={(t) => void auroraEngine.toggleLike(t)}
               onDownload={(t) => void auroraEngine.downloadOffline(t)}
@@ -229,6 +254,7 @@ export const App: React.FC = () => {
               ytPlaylists={snap.ytPlaylists}
               ytAlbums={snap.ytAlbums}
               offlineTracks={snap.offlineTracks}
+              topStats={topStats}
               selectedPlaylistId={selectedLocalPlaylistId}
               onSelectPlaylistId={setSelectedLocalPlaylistId}
               currentTrack={snap.currentTrack}
@@ -252,11 +278,14 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeView === 'kamu' && (
+          {(activeView === 'kamu' || activeView === 'riwayat' || activeView === 'statistik') && (
             <ProfileView
+              mode={activeView === 'kamu' ? 'hub' : activeView}
               session={snap.session}
               streakDays={snap.streakDays}
+              listenedToday={snap.totalMinutesListened > 0 || snap.history.length > 0}
               totalMinutes={snap.totalMinutesListened}
+              playbackRate={snap.playbackRate}
               history={snap.history}
               ytHistory={snap.ytHistory}
               statsById={snap.statsById}
@@ -265,6 +294,8 @@ export const App: React.FC = () => {
               likedIds={likedIds}
               offlineIds={offlineIds}
               downloadingIds={downloadingIds}
+              onNavigate={setActiveView}
+              onOpenSyncPanel={() => handleOpenPanelTab('sync')}
               onSignIn={() => void auroraEngine.signInYouTubeMusic()}
               onSignOut={() => void auroraEngine.signOutYouTubeMusic()}
               onPlayTrack={(track, list) => void auroraEngine.playTrack(track, list, 'home')}
@@ -285,8 +316,8 @@ export const App: React.FC = () => {
               crossfadeSeconds={snap.crossfadeSeconds}
               sleepTimerRemainingSeconds={snap.sleepTimerRemainingSeconds}
               sponsorBlockEnabled={snap.sponsorBlockEnabled}
-              floatingLyricsEnabled={snap.floatingLyricsEnabled}
               quality={snap.quality}
+              onBack={() => setActiveView('kamu')}
               onSelectEQPreset={(p) => auroraEngine.setEQPreset(p)}
               onChangeEQBand={(i, db) => auroraEngine.setEQBand(i, db)}
               onSelectMood={(m) => auroraEngine.setMoodPreset(m)}
@@ -295,16 +326,7 @@ export const App: React.FC = () => {
               onChangeCrossfade={(s) => auroraEngine.setCrossfadeSeconds(s)}
               onSetSleepTimer={(m) => auroraEngine.setSleepTimer(m)}
               onToggleSponsorBlock={(e) => auroraEngine.setSponsorBlockEnabled(e)}
-              onToggleFloatingLyrics={(e) => auroraEngine.setFloatingLyricsEnabled(e)}
               onChangeQuality={(q) => auroraEngine.setQuality(q)}
-            />
-          )}
-
-          {activeView === 'liquidglass' && (
-            <LiquidGlassSettingsView
-              config={snap.liquidGlass}
-              onChange={(patch) => auroraEngine.updateLiquidGlass(patch)}
-              onReset={() => auroraEngine.resetLiquidGlass()}
             />
           )}
 
@@ -313,22 +335,24 @@ export const App: React.FC = () => {
               track={posterTargetTrack || snap.currentTrack}
               lyrics={snap.lyrics}
               currentTime={snap.currentTime}
+              onBack={() => {
+                setPosterTargetTrack(null);
+                setActiveView('kamu');
+              }}
             />
           )}
 
-          {activeView === 'settings' && <SettingsView />}
+          {activeView === 'settings' && <SettingsView onBack={() => setActiveView('kamu')} />}
         </main>
 
-        {/* Right Dockable Now Playing Studio Panel */}
+        {/* Right Side Panel (opens cleanly on demand for Lirik / Chord / Antrean / Dengar Bersama) */}
         {rightPanelOpen && (
           <RightNowPlayingPanel
             activeTab={rightPanelTab}
             onSelectTab={setRightPanelTab}
             onClose={() => setRightPanelOpen(false)}
             currentTrack={snap.currentTrack}
-            isPlaying={snap.isPlaying}
             currentTime={snap.currentTime}
-            duration={snap.duration}
             lyrics={snap.lyrics}
             isLoadingLyrics={snap.isLoadingLyrics}
             translateLang={snap.translateLang}
@@ -349,8 +373,8 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Bottom Floating Liquid Glass Player Dock */}
-      <LiquidGlassDock
+      {/* Solid Native Desktop Player Bar (Zero fake Liquid Glass!) */}
+      <PlayerBar
         track={snap.currentTrack}
         isPlaying={snap.isPlaying}
         isLoadingStream={snap.isLoadingStream}
@@ -359,15 +383,13 @@ export const App: React.FC = () => {
         duration={snap.duration}
         volume={snap.volume}
         isMuted={snap.isMuted}
-        streamBadge={snap.streamBadge}
         shuffleMode={snap.shuffleMode}
         repeatMode={snap.repeatMode}
         isLiked={snap.currentTrack ? likedIds.has(snap.currentTrack.id) : false}
         isOffline={snap.currentTrack ? offlineIds.has(snap.currentTrack.id) : false}
         isDownloading={snap.currentTrack ? downloadingIds.has(snap.currentTrack.id) : false}
-        floatingLyricsEnabled={snap.floatingLyricsEnabled}
         rightPanelOpen={rightPanelOpen}
-        liquidGlass={snap.liquidGlass}
+        rightPanelTab={rightPanelTab}
         onTogglePlay={() => auroraEngine.togglePlayPause()}
         onRetryStream={() => auroraEngine.retryCurrentStream()}
         onPrev={() => void auroraEngine.previousTrack()}
@@ -384,25 +406,35 @@ export const App: React.FC = () => {
         }}
         onOpenPoster={() => {
           if (snap.currentTrack) handleOpenPoster(snap.currentTrack);
+          else setActiveView('poster');
         }}
+        onOpenAudioFX={() => setActiveView('audiofx')}
+        onOpenPanelTab={handleOpenPanelTab}
         onVolumeChange={(v) => auroraEngine.setVolume(v)}
         onToggleMute={() => auroraEngine.toggleMute()}
-        onToggleFloatingLyrics={() => auroraEngine.setFloatingLyricsEnabled(!snap.floatingLyricsEnabled)}
-        onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
-        onOpenCinema={() => setCinemaOpen(true)}
+        onOpenFullPlayer={() => {
+          if (snap.currentTrack) setFullPlayerOpen(true);
+        }}
       />
 
-      {/* Fullscreen Cinema Overlay */}
-      {cinemaOpen && (
+      {/* Exact Aurora iOS Full Player Overlay */}
+      {fullPlayerOpen && (
         <FullscreenCinemaView
           track={snap.currentTrack}
           lyrics={snap.lyrics}
+          translateLang={snap.translateLang}
+          translatedLines={snap.translatedLines}
+          isTranslatingLyrics={snap.isTranslatingLyrics}
           isPlaying={snap.isPlaying}
           currentTime={snap.currentTime}
           duration={snap.duration}
+          streamBadge={snap.streamBadge}
           isLiked={snap.currentTrack ? likedIds.has(snap.currentTrack.id) : false}
+          isOffline={snap.currentTrack ? offlineIds.has(snap.currentTrack.id) : false}
+          isDownloading={snap.currentTrack ? downloadingIds.has(snap.currentTrack.id) : false}
           shuffleMode={snap.shuffleMode}
-          onClose={() => setCinemaOpen(false)}
+          repeatMode={snap.repeatMode}
+          onClose={() => setFullPlayerOpen(false)}
           onTogglePlay={() => auroraEngine.togglePlayPause()}
           onPrev={() => void auroraEngine.previousTrack()}
           onNext={() => void auroraEngine.nextTrack()}
@@ -410,7 +442,26 @@ export const App: React.FC = () => {
             if (snap.currentTrack) void auroraEngine.toggleLike(snap.currentTrack);
           }}
           onCycleShuffle={() => auroraEngine.cycleShuffleMode()}
+          onCycleRepeat={() => auroraEngine.cycleRepeatMode()}
+          onBeginSeek={(sec) => auroraEngine.beginSeek(sec)}
           onSeekTo={(sec) => auroraEngine.commitSeek(sec)}
+          onTranslateChange={(lang) => void auroraEngine.setLyricsTranslation(lang)}
+          onDownloadOffline={() => {
+            if (snap.currentTrack) void auroraEngine.downloadOffline(snap.currentTrack);
+          }}
+          onOpenPoster={() => {
+            if (snap.currentTrack) handleOpenPoster(snap.currentTrack);
+            else setActiveView('poster');
+          }}
+          onOpenAudioFX={() => setActiveView('audiofx')}
+          onOpenQueue={() => {
+            setRightPanelTab('queue');
+            setRightPanelOpen(true);
+          }}
+          onOpenSync={() => {
+            setRightPanelTab('sync');
+            setRightPanelOpen(true);
+          }}
         />
       )}
 

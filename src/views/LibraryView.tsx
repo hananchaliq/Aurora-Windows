@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Heart,
-  HardDrive,
-  ListMusic,
   Plus,
   Trash2,
   Play,
   DownloadCloud,
-  Disc3,
+  LayoutGrid,
+  List,
+  ChevronDown,
+  ChevronUp,
+  ListMusic,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   upgradeArtworkURL,
@@ -15,8 +17,11 @@ import {
   type MusicCollectionItem,
   type OfflineTrackRecord,
   type Track,
+  type TrackPlayStat,
 } from '../types/music';
 import { TrackRow } from '../components/TrackRow';
+
+type LibrarySegment = 'semua' | 'playlist' | 'lagu' | 'album' | 'diunduh';
 
 interface LibraryViewProps {
   likedTracks: Track[];
@@ -24,6 +29,7 @@ interface LibraryViewProps {
   ytPlaylists: MusicCollectionItem[];
   ytAlbums: MusicCollectionItem[];
   offlineTracks: OfflineTrackRecord[];
+  topStats: TrackPlayStat[];
   selectedPlaylistId: string | null;
   onSelectPlaylistId: (id: string | null) => void;
   currentTrack: Track | null;
@@ -43,7 +49,13 @@ interface LibraryViewProps {
   onOpenPoster: (track: Track) => void;
 }
 
-type LibTab = 'liked' | 'playlists' | 'offline' | 'ytmusic';
+const SEGMENTS: Array<{ id: LibrarySegment; label: string }> = [
+  { id: 'semua', label: 'Semua' },
+  { id: 'playlist', label: 'Playlist' },
+  { id: 'lagu', label: 'Lagu' },
+  { id: 'album', label: 'Album' },
+  { id: 'diunduh', label: 'Diunduh' },
+];
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   likedTracks,
@@ -51,6 +63,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   ytPlaylists,
   ytAlbums,
   offlineTracks,
+  topStats,
   selectedPlaylistId,
   onSelectPlaylistId,
   currentTrack,
@@ -69,257 +82,385 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onAddNext,
   onOpenPoster,
 }) => {
-  const [tab, setTab] = useState<LibTab>(selectedPlaylistId ? 'playlists' : 'liked');
-  const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
+  const [segment, setSegment] = useState<LibrarySegment>('playlist');
+  const [isGridView, setIsGridView] = useState(true);
+  const [sortAsc, setSortAsc] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
 
-  const activeLocalPlaylist = localPlaylists.find((p) => p.id === selectedPlaylistId) || null;
+  const topTrackList = useMemo(() => topStats.map((s) => s.track), [topStats]);
+  const smartPlaylists = useMemo<LocalPlaylist[]>(
+    () => [
+      {
+        id: 'smart_monthly',
+        title: 'Terpopuler Bulanan',
+        tracks: topTrackList.slice(0, 25),
+        isSyncedWithYTMusic: false,
+        createdAt: 0,
+      },
+      {
+        id: 'smart_weekly',
+        title: 'Terpopuler Mingguan',
+        tracks: topTrackList.slice(0, 15),
+        isSyncedWithYTMusic: false,
+        createdAt: 0,
+      },
+    ],
+    [topTrackList]
+  );
 
-  const totalOfflineMB = (
-    offlineTracks.reduce((acc, r) => acc + r.fileSizeBytes, 0) /
-    (1024 * 1024)
-  ).toFixed(1);
+  const allLocal = [...smartPlaylists, ...localPlaylists];
+  const activeLocal = allLocal.find((p) => p.id === selectedPlaylistId) || null;
 
-  return (
-    <div className="p-6 space-y-6 pb-32">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-white">Pustaka Musik</h1>
-          <p className="text-xs text-white/50 mt-0.5">
-            {likedTracks.length} disukai • {localPlaylists.length + ytPlaylists.length} playlist •{' '}
-            {offlineTracks.length} unduhan offline ({totalOfflineMB} MB)
-          </p>
-        </div>
+  const sortedRemotePlaylists = useMemo(() => {
+    const arr = [...ytPlaylists];
+    if (sortAsc) arr.sort((a, b) => a.title.localeCompare(b.title));
+    return arr;
+  }, [ytPlaylists, sortAsc]);
 
+  // Local / Smart Playlist Detail Subview
+  if (activeLocal) {
+    const isDeletable = !activeLocal.id.startsWith('smart_');
+    return (
+      <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
         <button
           type="button"
-          onClick={onOpenSpotifyImport}
-          className="tactile-btn px-4 py-2 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-300/30 text-emerald-200 text-xs font-semibold flex items-center gap-2"
+          onClick={() => onSelectPlaylistId(null)}
+          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
         >
-          <DownloadCloud className="w-4 h-4" />
-          <span>Impor Playlist Spotify</span>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Pustaka</span>
         </button>
-      </div>
 
-      {/* Library tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {[
-          { id: 'liked' as LibTab, label: `Disukai (${likedTracks.length})`, icon: <Heart className="w-3.5 h-3.5" /> },
-          { id: 'playlists' as LibTab, label: `Playlist Lokal (${localPlaylists.length})`, icon: <ListMusic className="w-3.5 h-3.5" /> },
-          { id: 'ytmusic' as LibTab, label: `Sinkron YT Music (${ytPlaylists.length + ytAlbums.length})`, icon: <Disc3 className="w-3.5 h-3.5" /> },
-          { id: 'offline' as LibTab, label: `Offline .m4a (${offlineTracks.length})`, icon: <HardDrive className="w-3.5 h-3.5" /> },
-        ].map((item) => (
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <div className="text-[12px] text-white/55">Playlist</div>
+            <h1 className="text-[28px] font-bold text-white">{activeLocal.title}</h1>
+            <div className="text-[13px] text-white/55 font-mono-num">{activeLocal.tracks.length} lagu</div>
+          </div>
+          <div className="flex items-center gap-2">
+            {activeLocal.tracks[0] && (
+              <button
+                type="button"
+                onClick={() => onPlayTrack(activeLocal.tracks[0], activeLocal.tracks, 'playlist')}
+                className="aurora-press px-5 py-2 rounded-full bg-white text-black text-[13px] font-semibold inline-flex items-center gap-2"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Putar</span>
+              </button>
+            )}
+            {isDeletable && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeletePlaylist(activeLocal.id);
+                  onSelectPlaylistId(null);
+                }}
+                className="aurora-press w-9 h-9 rounded-full bg-[#18191e] hover:bg-[#ff578a]/20 text-white/65 hover:text-[#ff578a] flex items-center justify-center"
+                title="Hapus Playlist"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-0.5">
+          {activeLocal.tracks.length === 0 ? (
+            <div className="text-[13px] text-white/45 py-10 text-center">Belum ada lagu di playlist ini.</div>
+          ) : (
+            activeLocal.tracks.map((track, idx) => (
+              <TrackRow
+                key={`${track.id}_${idx}`}
+                track={track}
+                index={idx}
+                isCurrent={currentTrack?.id === track.id}
+                isPlaying={isPlaying}
+                isLiked={likedIds.has(track.id)}
+                isOffline={offlineIds.has(track.id)}
+                isDownloading={downloadingIds.has(track.id)}
+                onPlay={() => onPlayTrack(track, activeLocal.tracks, 'playlist')}
+                onToggleLike={() => onToggleLike(track)}
+                onDownload={() => onDownload(track)}
+                onAddNext={() => onAddNext(track)}
+                onOpenPoster={() => onOpenPoster(track)}
+              />
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
+      {/* Exact Aurora iOS Pustaka Header + Impor Spotify pill */}
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Pustaka</h1>
+        <div className="flex items-center gap-2">
           <button
-            key={item.id}
             type="button"
-            onClick={() => {
-              setTab(item.id);
-              if (item.id !== 'playlists') onSelectPlaylistId(null);
-            }}
-            className={`tactile-btn shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
-              tab === item.id
-                ? 'bg-white text-[#080a10] border-white'
-                : 'bg-white/[0.05] text-white/70 border-white/[0.08] hover:text-white'
-            }`}
+            onClick={onOpenSpotifyImport}
+            className="aurora-press px-3.5 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12px] font-semibold text-white/90 inline-flex items-center gap-1.5"
           >
-            {item.icon}
-            <span>{item.label}</span>
+            <DownloadCloud className="w-3.5 h-3.5 text-white/75" />
+            <span>Impor Spotify</span>
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="aurora-press w-9 h-9 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white flex items-center justify-center"
+            title="Buat Playlist Baru"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
-      {/* TAB: LIKED */}
-      {tab === 'liked' && (
-        <div className="space-y-3">
-          {likedTracks.length > 0 && (
+      {/* Exact Aurora iOS Underline Segment Tabs */}
+      <div className="flex items-center gap-6 border-b border-white/[0.07]">
+        {SEGMENTS.map((s) => {
+          const selected = segment === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSegment(s.id)}
+              className={`pb-2.5 text-[14px] relative transition-colors ${
+                selected ? 'font-bold text-white' : 'font-medium text-white/60 hover:text-white'
+              }`}
+            >
+              {s.label}
+              {selected && (
+                <span className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-white" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {showCreateForm && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newTitle.trim()) return;
+            onCreatePlaylist(newTitle.trim());
+            setNewTitle('');
+            setShowCreateForm(false);
+          }}
+          className="flex items-center gap-2 max-w-md"
+        >
+          <input
+            type="text"
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="Nama playlist baru..."
+            className="flex-1 h-9 px-3.5 rounded-full bg-[#18191e] border border-white/[0.08] text-[13px] text-white placeholder:text-white/40 outline-none"
+          />
+          <button
+            type="submit"
+            className="aurora-press h-9 px-4 rounded-full bg-white text-black text-[12.5px] font-semibold"
+          >
+            Buat
+          </button>
+        </form>
+      )}
+
+      {/* Exact Aurora iOS Sort & Count Toolbar */}
+      {(segment === 'semua' || segment === 'playlist') && (
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setSortAsc((a) => !a)}
+            className="aurora-press px-3 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] text-[12px] font-semibold text-white inline-flex items-center gap-1.5"
+          >
+            <span>{sortAsc ? 'Urut A-Z' : 'Tanggal ditambahkan'}</span>
+            {sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          <div className="flex items-center gap-3">
+            <span className="text-[12px] text-white/55 font-mono-num">
+              {ytPlaylists.length + localPlaylists.length + 2} playlist
+            </span>
             <button
               type="button"
-              onClick={() => onPlayTrack(likedTracks[0], likedTracks, 'library')}
-              className="tactile-btn px-4 py-2 rounded-full bg-white text-[#080a10] text-xs font-bold inline-flex items-center gap-2"
+              onClick={() => setIsGridView((g) => !g)}
+              className="w-8 h-8 rounded-full hover:bg-white/[0.08] text-white flex items-center justify-center"
+              title="Ubah Grid / Daftar"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Putar Lagu Disukai</span>
+              {isGridView ? <LayoutGrid className="w-4 h-4" /> : <List className="w-4 h-4" />}
             </button>
-          )}
-          <div className="rounded-2xl bg-white/[0.025] border border-white/[0.06] p-2 space-y-0.5">
-            {likedTracks.length === 0 ? (
-              <div className="text-xs text-white/45 py-12 text-center">
-                Belum ada lagu disukai. Klik ikon hati pada lagu mana saja!
-              </div>
-            ) : (
-              likedTracks.map((track, idx) => (
-                <TrackRow
-                  key={track.id}
-                  track={track}
-                  index={idx}
-                  isCurrent={currentTrack?.id === track.id}
-                  isPlaying={isPlaying}
-                  isLiked={true}
-                  isOffline={offlineIds.has(track.id)}
-                  isDownloading={downloadingIds.has(track.id)}
-                  onPlay={() => onPlayTrack(track, likedTracks, 'library')}
-                  onToggleLike={() => onToggleLike(track)}
-                  onDownload={() => onDownload(track)}
-                  onAddNext={() => onAddNext(track)}
-                  onOpenPoster={() => onOpenPoster(track)}
-                />
-              ))
-            )}
           </div>
         </div>
       )}
 
-      {/* TAB: LOCAL PLAYLISTS */}
-      {tab === 'playlists' && (
-        <div className="space-y-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newPlaylistTitle.trim()) return;
-              onCreatePlaylist(newPlaylistTitle.trim());
-              setNewPlaylistTitle('');
-            }}
-            className="flex items-center gap-2 max-w-md"
-          >
-            <input
-              type="text"
-              value={newPlaylistTitle}
-              onChange={(e) => setNewPlaylistTitle(e.target.value)}
-              placeholder="Nama playlist baru..."
-              className="flex-1 h-9 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/35 outline-none focus:border-cyan-300/45"
-            />
-            <button
-              type="submit"
-              className="tactile-btn h-9 px-3.5 rounded-xl bg-white text-[#080a10] text-xs font-bold flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Buat</span>
-            </button>
-          </form>
-
-          {activeLocalPlaylist ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.05] border border-white/10">
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlaylistId(null)}
-                    className="text-[11px] text-cyan-300 hover:underline mb-1"
-                  >
-                    ← Semua Playlist Lokal
-                  </button>
-                  <h2 className="text-xl font-bold text-white">{activeLocalPlaylist.title}</h2>
-                  <p className="text-xs text-white/50">{activeLocalPlaylist.tracks.length} lagu</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {activeLocalPlaylist.tracks[0] && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onPlayTrack(activeLocalPlaylist.tracks[0], activeLocalPlaylist.tracks, 'playlist')
-                      }
-                      className="tactile-btn px-4 py-2 rounded-full bg-white text-[#080a10] text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Putar</span>
-                    </button>
+      {/* PLAYLISTS & SEMUA */}
+      {(segment === 'semua' || segment === 'playlist') && (
+        isGridView ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+            {allLocal.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => onSelectPlaylistId(pl.id)}
+                className="aurora-press text-left space-y-2"
+              >
+                <div className="aspect-square rounded-[14px] overflow-hidden bg-[#18191e] border border-white/[0.06] flex items-center justify-center">
+                  {pl.tracks.length >= 4 ? (
+                    <div className="grid grid-cols-2 grid-rows-2 w-full h-full">
+                      {pl.tracks.slice(0, 4).map((t, idx) => (
+                        <img
+                          key={`${t.id}_${idx}`}
+                          src={upgradeArtworkURL(t.thumbnailURL, t.id)}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
+                      ))}
+                    </div>
+                  ) : pl.tracks[0]?.thumbnailURL ? (
+                    <img
+                      src={upgradeArtworkURL(pl.tracks[0].thumbnailURL, pl.tracks[0].id)}
+                      alt={pl.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ListMusic className="w-10 h-10 text-white/30" />
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeletePlaylist(activeLocalPlaylist.id);
-                      onSelectPlaylistId(null);
-                    }}
-                    className="tactile-btn p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300"
-                    title="Hapus Playlist"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
-              </div>
+                <div>
+                  <div className="text-[13.5px] font-semibold text-white truncate">{pl.title}</div>
+                  <div className="text-[12px] text-white/55 font-mono-num">{pl.tracks.length} lagu</div>
+                </div>
+              </button>
+            ))}
 
-              <div className="rounded-2xl bg-white/[0.025] border border-white/[0.06] p-2">
-                {activeLocalPlaylist.tracks.map((track, idx) => (
-                  <TrackRow
-                    key={`${track.id}_${idx}`}
-                    track={track}
-                    index={idx}
-                    isCurrent={currentTrack?.id === track.id}
-                    isPlaying={isPlaying}
-                    isLiked={likedIds.has(track.id)}
-                    isOffline={offlineIds.has(track.id)}
-                    isDownloading={downloadingIds.has(track.id)}
-                    onPlay={() => onPlayTrack(track, activeLocalPlaylist.tracks, 'playlist')}
-                    onToggleLike={() => onToggleLike(track)}
-                    onDownload={() => onDownload(track)}
-                    onAddNext={() => onAddNext(track)}
-                    onOpenPoster={() => onOpenPoster(track)}
-                  />
-                ))}
-              </div>
-            </div>
+            {sortedRemotePlaylists.map((col) => (
+              <button
+                key={col.id}
+                type="button"
+                onClick={() => onOpenCollection(col)}
+                className="aurora-press text-left space-y-2"
+              >
+                <img
+                  src={upgradeArtworkURL(col.thumbnailURL)}
+                  alt={col.title}
+                  className="w-full aspect-square rounded-[14px] object-cover bg-[#18191e]"
+                />
+                <div>
+                  <div className="text-[13.5px] font-semibold text-white truncate">{col.title}</div>
+                  <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {allLocal.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => onSelectPlaylistId(pl.id)}
+                className="w-full flex items-center gap-3 p-2 rounded-[12px] hover:bg-white/[0.04] text-left"
+              >
+                <div className="w-12 h-12 rounded-[10px] bg-[#18191e] flex items-center justify-center shrink-0 overflow-hidden">
+                  {pl.tracks[0]?.thumbnailURL ? (
+                    <img
+                      src={upgradeArtworkURL(pl.tracks[0].thumbnailURL, pl.tracks[0].id)}
+                      alt={pl.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ListMusic className="w-5 h-5 text-white/40" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[14px] font-semibold text-white truncate">{pl.title}</div>
+                  <div className="text-[12px] text-white/55">{pl.tracks.length} lagu</div>
+                </div>
+              </button>
+            ))}
+            {sortedRemotePlaylists.map((col) => (
+              <button
+                key={col.id}
+                type="button"
+                onClick={() => onOpenCollection(col)}
+                className="w-full flex items-center gap-3 p-2 rounded-[12px] hover:bg-white/[0.04] text-left"
+              >
+                <img
+                  src={upgradeArtworkURL(col.thumbnailURL)}
+                  alt={col.title}
+                  className="w-12 h-12 rounded-[10px] object-cover bg-[#18191e] shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-[14px] font-semibold text-white truncate">{col.title}</div>
+                  <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* LAGU DISUKAI */}
+      {segment === 'lagu' && (
+        <div className="space-y-0.5">
+          {likedTracks.length === 0 ? (
+            <div className="text-[13px] text-white/50 py-10 text-center">Belum ada lagu disukai.</div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {localPlaylists.map((pl) => (
-                <div
-                  key={pl.id}
-                  onClick={() => onSelectPlaylistId(pl.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onSelectPlaylistId(pl.id);
-                  }}
-                  className="tactile-btn p-4 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-white truncate">{pl.title}</div>
-                    <div className="text-xs text-white/50 font-mono-num">{pl.tracks.length} lagu</div>
-                  </div>
-                  <ListMusic className="w-5 h-5 text-cyan-300 shrink-0" />
-                </div>
-              ))}
-              {localPlaylists.length === 0 && (
-                <div className="col-span-full text-xs text-white/45 py-10 text-center">
-                  Buat playlist baru atau impor langsung dari tautan Spotify!
-                </div>
-              )}
-            </div>
+            likedTracks.map((track, idx) => (
+              <TrackRow
+                key={track.id}
+                track={track}
+                index={idx}
+                isCurrent={currentTrack?.id === track.id}
+                isPlaying={isPlaying}
+                isLiked={true}
+                isOffline={offlineIds.has(track.id)}
+                isDownloading={downloadingIds.has(track.id)}
+                onPlay={() => onPlayTrack(track, likedTracks, 'library')}
+                onToggleLike={() => onToggleLike(track)}
+                onDownload={() => onDownload(track)}
+                onAddNext={() => onAddNext(track)}
+                onOpenPoster={() => onOpenPoster(track)}
+              />
+            ))
           )}
         </div>
       )}
 
-      {/* TAB: YOUTUBE MUSIC SYNCED */}
-      {tab === 'ytmusic' && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {[...ytPlaylists, ...ytAlbums].map((col) => (
+      {/* ALBUM */}
+      {segment === 'album' && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          {ytAlbums.map((col) => (
             <button
               key={col.id}
               type="button"
               onClick={() => onOpenCollection(col)}
-              className="tactile-btn text-left p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] space-y-2.5"
+              className="aurora-press text-left space-y-2"
             >
               <img
                 src={upgradeArtworkURL(col.thumbnailURL)}
                 alt={col.title}
-                className="w-full aspect-square rounded-xl object-cover bg-white/5"
+                className="w-full aspect-square rounded-[14px] object-cover bg-[#18191e]"
               />
-              <div className="text-xs font-bold text-white truncate">{col.title}</div>
-              <div className="text-[11px] text-white/50 truncate">{col.subtitle}</div>
+              <div className="text-[13.5px] font-semibold text-white truncate">{col.title}</div>
+              <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
             </button>
           ))}
-          {ytPlaylists.length + ytAlbums.length === 0 && (
-            <div className="col-span-full text-xs text-white/45 py-10 text-center">
-              Masuk dengan akun YouTube Music di bilah atas untuk menyinkronkan playlist & album Anda.
+          {ytAlbums.length === 0 && (
+            <div className="col-span-full text-[13px] text-white/50 py-10 text-center">
+              Masuk ke akun YouTube Music di menu Kamu untuk melihat album tersimpan.
             </div>
           )}
         </div>
       )}
 
-      {/* TAB: OFFLINE VAULT */}
-      {tab === 'offline' && (
-        <div className="rounded-2xl bg-white/[0.025] border border-white/[0.06] p-2 space-y-1">
+      {/* DIUNDUH OFFLINE */}
+      {segment === 'diunduh' && (
+        <div className="space-y-0.5">
           {offlineTracks.length === 0 ? (
-            <div className="text-xs text-white/45 py-12 text-center">
-              Belum ada unduhan offline. Klik ikon unduh pada lagu apa pun untuk menyimpan .m4a berdurasi 1.0x akurat!
+            <div className="text-[13px] text-white/50 py-10 text-center">
+              Belum ada lagu yang diunduh untuk diputar offline.
             </div>
           ) : (
             offlineTracks.map((rec, idx) => (
@@ -349,10 +490,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onRemoveOffline(rec.id)}
-                  className="mr-2 p-2 rounded-lg hover:bg-rose-500/20 text-white/45 hover:text-rose-300"
-                  title="Hapus file offline"
+                  className="p-2 rounded-full hover:bg-white/[0.08] text-white/45 hover:text-[#ff578a]"
+                  title="Hapus unduhan"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             ))

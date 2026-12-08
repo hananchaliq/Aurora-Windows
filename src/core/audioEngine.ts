@@ -1,10 +1,8 @@
 import {
   AudioEQPresetId,
   AudioQuality,
-  DEFAULT_LIQUID_GLASS_CONFIG,
   EQ_PRESETS,
   HomeShelf,
-  LiquidGlassConfig,
   ListenRoomState,
   LocalPlaylist,
   LyricsTranslateLang,
@@ -29,7 +27,15 @@ import {
   smartShuffleQueue,
 } from './smartQueueCurator';
 import { buildTrackLyrics } from './lrcParser';
-import { DEMO_HOME_SHELVES, DEMO_LYRICS, DEMO_TRACKS } from './demoFallback';
+import {
+  DEMO_COLLECTIONS,
+  DEMO_HISTORY,
+  DEMO_HOME_SHELVES,
+  DEMO_LOCAL_PLAYLISTS,
+  DEMO_LYRICS,
+  DEMO_STATS,
+  DEMO_TRACKS,
+} from './demoFallback';
 
 const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000] as const;
 const STREAM_PRELOAD_TTL_MS = 18 * 60 * 1000;
@@ -40,7 +46,6 @@ const STORAGE_KEYS = {
   history: 'aurora.win.history.v1',
   stats: 'aurora.win.stats.v1',
   streak: 'aurora.win.streak.v1',
-  glass: 'aurora.win.liquidGlass.v1',
   prefs: 'aurora.win.prefs.v1',
 };
 
@@ -68,7 +73,6 @@ export interface AuroraPlayerSnapshot {
   pitchShiftWithSpeed: boolean;
   crossfadeSeconds: number;
   sponsorBlockEnabled: boolean;
-  floatingLyricsEnabled: boolean;
   sleepTimerRemainingSeconds: number | null;
 
   lyrics: TrackLyrics | null;
@@ -93,7 +97,6 @@ export interface AuroraPlayerSnapshot {
   streakDays: number;
   totalMinutesListened: number;
 
-  liquidGlass: LiquidGlassConfig;
   listenRoom: ListenRoomState;
 }
 
@@ -113,7 +116,6 @@ interface PersistedPrefs {
   pitchShiftWithSpeed: boolean;
   crossfadeSeconds: number;
   sponsorBlockEnabled: boolean;
-  floatingLyricsEnabled: boolean;
   shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
 }
@@ -220,15 +222,6 @@ export class AuroraAudioEngine {
       lastDateKey: todayKey(),
       totalSeconds: 0,
     });
-    const loadedGlass = loadJson<Partial<LiquidGlassConfig>>(STORAGE_KEYS.glass, {});
-    const mergedGlass: LiquidGlassConfig = {
-      ...DEFAULT_LIQUID_GLASS_CONFIG,
-      ...loadedGlass,
-      labels:
-        Array.isArray(loadedGlass.labels) && loadedGlass.labels.length === 4
-          ? (loadedGlass.labels as [string, string, string, string])
-          : DEFAULT_LIQUID_GLASS_CONFIG.labels,
-    };
 
     const likedTracks = loadJson<Track[]>(STORAGE_KEYS.liked, []);
     const localPlaylists = loadJson<LocalPlaylist[]>(STORAGE_KEYS.playlists, []);
@@ -259,7 +252,6 @@ export class AuroraAudioEngine {
       pitchShiftWithSpeed: Boolean(prefs.pitchShiftWithSpeed),
       crossfadeSeconds: typeof prefs.crossfadeSeconds === 'number' ? Math.max(0, Math.min(8, prefs.crossfadeSeconds)) : 2,
       sponsorBlockEnabled: prefs.sponsorBlockEnabled !== false,
-      floatingLyricsEnabled: Boolean(prefs.floatingLyricsEnabled),
       sleepTimerRemainingSeconds: null,
 
       lyrics: null,
@@ -284,7 +276,6 @@ export class AuroraAudioEngine {
       streakDays: Math.max(1, this.streakCache.days),
       totalMinutesListened: Math.floor(this.streakCache.totalSeconds / 60),
 
-      liquidGlass: mergedGlass,
       listenRoom: {
         isActive: false,
         isHost: false,
@@ -343,7 +334,6 @@ export class AuroraAudioEngine {
       pitchShiftWithSpeed: this.state.pitchShiftWithSpeed,
       crossfadeSeconds: this.state.crossfadeSeconds,
       sponsorBlockEnabled: this.state.sponsorBlockEnabled,
-      floatingLyricsEnabled: this.state.floatingLyricsEnabled,
       shuffleMode: this.state.shuffleMode,
       repeatMode: this.state.repeatMode,
     };
@@ -609,11 +599,21 @@ export class AuroraAudioEngine {
     if (!api) {
       this.emit({
         homeShelves: DEMO_HOME_SHELVES,
-        currentTrack: DEMO_TRACKS[0],
+        currentTrack: DEMO_TRACKS[1],
         queue: DEMO_TRACKS,
-        currentIndex: 0,
-        duration: DEMO_TRACKS[0].durationSeconds,
+        currentIndex: 1,
+        currentTime: 74,
+        duration: DEMO_TRACKS[1].durationSeconds,
+        streamBadge: 'AAC 131K • AD-FREE',
         lyrics: DEMO_LYRICS,
+        likedTracks: DEMO_TRACKS.slice(0, 4),
+        localPlaylists: DEMO_LOCAL_PLAYLISTS,
+        ytPlaylists: DEMO_COLLECTIONS.filter((c) => c.kind === 'playlist'),
+        ytAlbums: DEMO_COLLECTIONS.filter((c) => c.kind === 'album'),
+        history: DEMO_HISTORY,
+        statsById: DEMO_STATS,
+        streakDays: 14,
+        totalMinutesListened: 342,
       });
       return;
     }
@@ -1331,11 +1331,6 @@ export class AuroraAudioEngine {
     this.persistPrefs();
   }
 
-  public setFloatingLyricsEnabled(enabled: boolean): void {
-    this.emit({ floatingLyricsEnabled: enabled });
-    this.persistPrefs();
-  }
-
   public setSleepTimer(minutes: number | null): void {
     if (this.sleepTimerHandle) {
       window.clearInterval(this.sleepTimerHandle);
@@ -1433,17 +1428,6 @@ export class AuroraAudioEngine {
     this.emit({
       offlineTracks: this.state.offlineTracks.filter((r) => r.id !== trackId),
     });
-  }
-
-  public updateLiquidGlass(patch: Partial<LiquidGlassConfig>): void {
-    const next: LiquidGlassConfig = { ...this.state.liquidGlass, ...patch };
-    saveJson(STORAGE_KEYS.glass, next);
-    this.emit({ liquidGlass: next });
-  }
-
-  public resetLiquidGlass(): void {
-    saveJson(STORAGE_KEYS.glass, DEFAULT_LIQUID_GLASS_CONFIG);
-    this.emit({ liquidGlass: { ...DEFAULT_LIQUID_GLASS_CONFIG } });
   }
 
   public async hostListenRoom(): Promise<void> {

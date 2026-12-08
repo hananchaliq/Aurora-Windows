@@ -1,0 +1,63 @@
+import React from 'react';
+import { Flame } from 'lucide-react';
+
+interface StreakBannerCardProps {
+  streakDays: number;
+  listenedToday: boolean;
+  onClick?: () => void;
+}
+
+/**
+ * Exact 1:1 port of Aurora iOS StreakBannerCard (MusicRowComponents.swift)
+ */
+export const StreakBannerCard: React.FC<StreakBannerCardProps> = ({
+  streakDays,
+  listenedToday,
+  onClick,
+}) => {
+  const isLit = listenedToday && streakDays > 0;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="aurora-press w-full flex items-center gap-3.5 px-4 py-3.5 rounded-[18px] bg-[#18191e] hover:bg-[#1e1f26] text-left"
+      style={{
+        border: isLit
+          ? '1px solid rgba(255, 112, 56, 0.24)'
+          : '1px solid rgba(255, 255, 255, 0.08)',
+      }}
+    >
+      <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
+        {isLit && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(255,112,56,0.42) 0%, rgba(255,112,56,0) 72%)',
+            }}
+          />
+        )}
+        <Flame
+          className={`relative w-8 h-8 ${
+            isLit ? 'text-[#ff7038] fill-[#ff8a3d]' : 'text-white/30 fill-white/25'
+          }`}
+        />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[19px] font-bold font-mono-num text-white">
+            {Math.max(1, streakDays)}
+          </span>
+          <span className="text-[14px] font-medium text-white/68">hari berturut-turut</span>
+        </div>
+        <div className="text-[12px] text-white/45 mt-0.5 truncate">
+          {isLit
+            ? 'Berkobar'
+            : 'Apimu sedang istirahat. Putar satu lagu hari ini agar menyala lagi'}
+        </div>
+      </div>
+    </button>
+  );
+};

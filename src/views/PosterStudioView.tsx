@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Download,
   Film,
   Upload,
-  Sparkles,
   CheckCircle2,
   Loader2,
-  Layers,
 } from 'lucide-react';
 import {
   formatDuration,
@@ -21,6 +20,7 @@ interface PosterStudioViewProps {
   track: Track | null;
   lyrics: TrackLyrics | null;
   currentTime: number;
+  onBack: () => void;
 }
 
 const TEMPLATES: Array<{ id: PosterTemplateId; label: string; tag: string }> = [
@@ -62,6 +62,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   track,
   lyrics,
   currentTime,
+  onBack,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [template, setTemplate] = useState<PosterTemplateId>('fotolive');
@@ -170,11 +171,17 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, W, H);
 
-        // Giant Depth Typography behind/over subject
+        // Giant Depth Typography behind/over subject (auto-fit so it never clips horizontally)
+        const headline = title.slice(0, 18).toUpperCase();
+        let headSize = 124;
+        ctx.font = `800 ${headSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+        while (headSize > 64 && ctx.measureText(headline).width > W - 120) {
+          headSize -= 6;
+          ctx.font = `800 ${headSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+        }
         ctx.fillStyle = depthCutout ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.96)';
-        ctx.font = '800 132px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(title.slice(0, 14).toUpperCase(), W / 2, H * 0.22);
+        ctx.fillText(headline, W / 2, H * 0.22, W - 120);
 
         // Glass music widget pill at bottom
         drawRoundedRect(ctx, 84, H - 460, W - 168, 340, 48);
@@ -529,83 +536,97 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   };
 
   return (
-    <div className="p-6 pb-32 max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-white flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-cyan-300" />
-          <span>Auvalys Poster & TikTok Video Studio</span>
-        </h1>
-        <p className="text-xs text-white/50 mt-0.5">
-          8 template viral TikTok • Foto latar kustom • Ekspor HD 1080p PNG & Video MP4 beserta potongan musik
-        </p>
+    <div className="px-7 py-4 space-y-4 pb-10 max-w-[1040px]">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kamu</span>
+          </button>
+          <h1 className="text-[24px] font-bold tracking-tight text-white">
+            Poster &amp; Story Studio
+          </h1>
+        </div>
+        <span className="text-[12px] font-mono-num text-white/45">
+          1080 × {aspect === '9x16' ? '1920' : '1350'} px
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,380px)_1fr] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[296px_1fr] gap-5 items-start">
         {/* Live Canvas Preview */}
-        <div className="flex flex-col items-center gap-3 p-4 rounded-3xl aurora-glass-panel">
+        <div className="flex flex-col items-center gap-2.5 p-3.5 rounded-[18px] ios-card">
           <canvas
             ref={canvasRef}
-            className="w-full max-w-[320px] rounded-2xl shadow-2xl border border-white/15 bg-black"
+            className="w-full max-w-[260px] rounded-[14px] border border-white/[0.08] bg-black"
             style={{ aspectRatio: aspect === '9x16' ? '9 / 16' : '4 / 5' }}
           />
           <span className="text-[11px] font-mono-num text-white/45">
-            Output HD: 1080 × {aspect === '9x16' ? '1920' : '1350'} px
+            Pratinjau langsung
           </span>
         </div>
 
         {/* Studio Controls */}
-        <div className="space-y-5 p-5 rounded-3xl aurora-glass-panel">
+        <div className="space-y-4 p-4 rounded-[18px] ios-card">
           {/* 8 Templates Grid */}
           <div className="space-y-2.5">
-            <div className="text-xs font-bold uppercase tracking-[0.12em] text-cyan-300">
-              Pilih 8 Template Viral Auvalys
+            <div className="text-[12.5px] font-semibold text-white/60">
+              Template Poster
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {TEMPLATES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTemplate(t.id)}
-                  className={`tactile-btn p-2.5 rounded-xl border text-left ${
-                    template === t.id
-                      ? 'bg-cyan-400/20 border-cyan-300/45 text-white'
-                      : 'bg-white/[0.04] border-white/[0.08] text-white/70 hover:text-white'
-                  }`}
-                >
-                  <div className="text-xs font-bold">{t.label}</div>
-                  <div className="text-[10px] text-white/45">{t.tag}</div>
-                </button>
-              ))}
+              {TEMPLATES.map((t) => {
+                const active = template === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTemplate(t.id)}
+                    className={`aurora-press px-3 py-2.5 rounded-[12px] text-left transition-colors ${
+                      active
+                        ? 'bg-white text-black'
+                        : 'bg-[#212229] text-white/80 hover:bg-white/[0.12] hover:text-white'
+                    }`}
+                  >
+                    <div className="text-[13px] font-bold leading-tight">{t.label}</div>
+                    <div className={`text-[11px] mt-0.5 ${active ? 'text-black/60' : 'text-white/45'}`}>
+                      {t.tag}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Aspect Ratio + Custom Photo */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-white/75">Rasio Kanvas</div>
+              <div className="text-[12.5px] font-semibold text-white/60">Rasio Kanvas</div>
               <div className="grid grid-cols-2 gap-2">
                 {(['9x16', '4x5'] as PosterAspectId[]).map((a) => (
                   <button
                     key={a}
                     type="button"
                     onClick={() => setAspect(a)}
-                    className={`tactile-btn py-2 rounded-xl text-xs font-semibold border ${
+                    className={`aurora-press py-2 rounded-full text-[12.5px] font-semibold ${
                       aspect === a
-                        ? 'bg-white text-[#080a10] border-white'
-                        : 'bg-white/[0.05] text-white/70 border-white/10'
+                        ? 'bg-white text-black'
+                        : 'bg-[#212229] text-white/75 hover:text-white'
                     }`}
                   >
-                    {a === '9x16' ? '9:16 Story / TikTok' : '4:5 Feed'}
+                    {a === '9x16' ? '9:16 Story' : '4:5 Feed'}
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-white/75">Foto Latar Kustom</div>
+              <div className="text-[12.5px] font-semibold text-white/60">Foto Latar</div>
               <div className="flex items-center gap-2">
-                <label className="tactile-btn flex-1 py-2 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5 text-cyan-300" />
+                <label className="aurora-press flex-1 py-2 px-3 rounded-full bg-[#212229] hover:bg-white/[0.14] text-[12.5px] font-semibold text-white flex items-center justify-center gap-2 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-white/80" />
                   <span>{customPhoto ? 'Ganti Foto' : 'Upload Foto'}</span>
                   <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
                 </label>
@@ -613,7 +634,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setCustomPhoto(null)}
-                    className="px-3 py-2 rounded-xl bg-white/[0.06] text-xs text-white/65 hover:text-white"
+                    className="aurora-press px-3.5 py-2 rounded-full bg-[#212229] hover:bg-white/[0.14] text-[12.5px] text-white/70 hover:text-white"
                   >
                     Reset
                   </button>
@@ -622,42 +643,52 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
             </div>
           </div>
 
-          {/* Lyrics Quote + Depth toggle */}
+          {/* Lyrics Quote */}
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-white/75">Kutipan Lirik / Caption Poster</div>
+            <div className="text-[12.5px] font-semibold text-white/60">Kutipan Lirik</div>
             <input
               type="text"
               value={quote}
               onChange={(e) => setQuote(e.target.value)}
               placeholder={defaultQuote}
-              className="w-full h-10 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 focus:border-cyan-300/45 text-xs text-white placeholder:text-white/35 outline-none"
+              className="w-full h-10 px-3.5 rounded-[12px] bg-[#212229] border border-white/[0.08] focus:border-white/25 text-[13px] text-white placeholder:text-white/35 outline-none"
             />
           </div>
 
-          <label className="flex items-center justify-between text-xs cursor-pointer">
-            <span className="flex items-center gap-2 text-white/80">
-              <Layers className="w-4 h-4 text-cyan-300" />
-              <span>Depth Cutout Typography (Efek Fotolive berlapis)</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={depthCutout}
-              onChange={(e) => setDepthCutout(e.target.checked)}
-              className="w-4 h-4 accent-cyan-400"
-            />
-          </label>
+          {/* Depth Cutout Toggle (Apple Switch) */}
+          <div className="flex items-center justify-between py-1">
+            <div>
+              <div className="text-[13.5px] font-semibold text-white">Depth Cutout Typography</div>
+              <div className="text-[12px] text-white/50">Teks judul berlapis untuk template Fotolive</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={depthCutout}
+              onClick={() => setDepthCutout((prev) => !prev)}
+              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                depthCutout ? 'bg-[#6bdcff]' : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                  depthCutout ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
 
           {/* MP4 Audio Clip Trimmer */}
-          <div className="p-4 rounded-2xl bg-black/30 border border-white/[0.08] space-y-3">
-            <div className="flex items-center justify-between text-xs">
+          <div className="p-4 rounded-[14px] bg-[#212229] space-y-3">
+            <div className="flex items-center justify-between text-[13px]">
               <span className="font-semibold text-white">Potongan Audio Video MP4</span>
-              <span className="font-mono-num text-cyan-200">
-                Mulai {formatDuration(clipStart)} • Durasi {clipDuration} dtk
+              <span className="font-mono-num text-[12px] text-white/70">
+                Mulai {formatDuration(clipStart)} · {clipDuration} dtk
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <span className="text-[11px] text-white/50">Mulai Detik</span>
+              <div className="space-y-1.5">
+                <span className="text-[11.5px] text-white/50">Mulai Detik</span>
                 <input
                   type="range"
                   min={0}
@@ -667,8 +698,8 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
                   className="aurora-slider w-full"
                 />
               </div>
-              <div className="space-y-1">
-                <span className="text-[11px] text-white/50">Durasi Klip (10–15 dtk)</span>
+              <div className="space-y-1.5">
+                <span className="text-[11.5px] text-white/50">Durasi Klip (10–15 dtk)</span>
                 <input
                   type="range"
                   min={10}
@@ -682,21 +713,21 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
           </div>
 
           {/* Export Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => void handleSavePNG()}
-              className="tactile-btn py-3 px-4 rounded-2xl bg-white/[0.09] hover:bg-white/[0.15] border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-2"
+              className="aurora-press py-2.5 px-4 rounded-full bg-[#212229] hover:bg-white/[0.14] text-[13px] font-semibold text-white flex items-center justify-center gap-2"
             >
-              <Download className="w-4 h-4 text-cyan-300" />
-              <span>Simpan Poster PNG 1080p</span>
+              <Download className="w-4 h-4 text-white/80" />
+              <span>Simpan PNG 1080p</span>
             </button>
 
             <button
               type="button"
               disabled={!track || isExportingMP4}
               onClick={() => void handleExportMP4()}
-              className="tactile-btn py-3 px-4 rounded-2xl bg-gradient-to-r from-cyan-300 to-emerald-300 text-[#070a10] text-xs font-extrabold flex items-center justify-center gap-2 shadow-xl disabled:opacity-50"
+              className="aurora-press py-2.5 px-4 rounded-full bg-white hover:bg-white/90 text-black text-[13px] font-bold flex items-center justify-center gap-2 disabled:opacity-45"
             >
               {isExportingMP4 ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -708,8 +739,8 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
           </div>
 
           {exportStatus && (
-            <div className="p-3 rounded-xl bg-emerald-400/10 border border-emerald-300/25 text-xs text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <div className="p-3 rounded-[12px] bg-[#212229] border border-white/[0.08] text-[12.5px] text-white/85 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#47ebad]" />
               <span className="break-all">{exportStatus}</span>
             </div>
           )}

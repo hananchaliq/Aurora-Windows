@@ -3,7 +3,7 @@
   "productName": "Aurora",
   "author": "Aurora Music",
   "version": "1.0.1",
-  "description": "Aurora Music v1.0.1 for Windows — Desktop Liquid Glass Music Player, YouTube Music Sync, Spotify Smart Shuffle & Auvalys Poster Studio",
+  "description": "Aurora Music v1.0.1 for Windows — Native Desktop Music Player, YouTube Music Sync, Spotify Smart Shuffle & Auvalys Poster Studio",
   "main": "dist-electron/main.js",
   "private": true,
   "scripts": {

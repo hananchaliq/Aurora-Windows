@@ -1,14 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
+import { Play, RefreshCw, ArrowLeft, Disc3 } from 'lucide-react';
 import {
-  Play,
-  Flame,
-  RefreshCw,
-  ArrowLeft,
-  Disc3,
-  Sparkles,
-  Heart,
-} from 'lucide-react';
-import {
+  formatDuration,
   upgradeArtworkURL,
   type CollectionDetail,
   type HomeShelf,
@@ -16,14 +9,16 @@ import {
   type Track,
 } from '../types/music';
 import { TrackRow } from '../components/TrackRow';
+import { StreakBannerCard } from '../components/StreakBannerCard';
 
-const MOOD_CHIPS = ['Semua', 'Feel good', 'Relax', 'Sad', 'Phonk', 'Focus', 'Commute'];
+const MOOD_CHIPS = ['Podcasts', 'Feel good', 'Relax', 'Energize', 'Sad', 'Commute', 'Focus', 'Workout'];
 
 interface HomeViewProps {
   shelves: HomeShelf[];
   isLoading: boolean;
   streakDays: number;
-  totalMinutes: number;
+  listenedToday: boolean;
+  recentlyPlayed: Track[];
   currentTrack: Track | null;
   isPlaying: boolean;
   likedIds: Set<string>;
@@ -32,6 +27,7 @@ interface HomeViewProps {
   selectedCollection: CollectionDetail | null;
   isLoadingCollection: boolean;
   onRefresh: () => void;
+  onOpenStats: () => void;
   onOpenCollection: (item: MusicCollectionItem) => void;
   onCloseCollection: () => void;
   onPlayTrack: (track: Track, list: Track[], source: 'home' | 'playlist') => void;
@@ -44,9 +40,9 @@ interface HomeViewProps {
 
 function greetingLabel(): string {
   const h = new Date().getHours();
-  if (h < 11) return 'Selamat pagi';
-  if (h < 15) return 'Selamat siang';
-  if (h < 18) return 'Selamat sore';
+  if (h >= 4 && h < 11) return 'Selamat pagi';
+  if (h >= 11 && h < 15) return 'Selamat siang';
+  if (h >= 15 && h < 19) return 'Selamat sore';
   return 'Selamat malam';
 }
 
@@ -54,7 +50,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   shelves,
   isLoading,
   streakDays,
-  totalMinutes,
+  listenedToday,
+  recentlyPlayed,
   currentTrack,
   isPlaying,
   likedIds,
@@ -63,6 +60,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   selectedCollection,
   isLoadingCollection,
   onRefresh,
+  onOpenStats,
   onOpenCollection,
   onCloseCollection,
   onPlayTrack,
@@ -72,51 +70,63 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPoster,
   onSearchMood,
 }) => {
-  const [selectedMood, setSelectedMood] = useState('Semua');
-
-  const quickPickTracks = useMemo(() => {
-    const all = shelves.flatMap((s) => s.tracks);
+  // Exact Aurora iOS Speed Dial priority: Recent -> Home feed tracks (6 items)
+  const speedDialTracks = useMemo(() => {
+    const combined: Track[] = [];
     const seen = new Set<string>();
-    return all
+    for (const t of [...recentlyPlayed, ...shelves.flatMap((s) => s.tracks)]) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        combined.push(t);
+      }
+      if (combined.length >= 6) break;
+    }
+    return combined;
+  }, [recentlyPlayed, shelves]);
+
+  const continueTracks = useMemo(() => {
+    const source = recentlyPlayed.length > 0 ? recentlyPlayed : shelves.flatMap((s) => s.tracks);
+    const seen = new Set<string>();
+    return source
       .filter((t) => {
         if (seen.has(t.id)) return false;
         seen.add(t.id);
         return true;
       })
-      .slice(0, 6);
-  }, [shelves]);
+      .slice(0, 10);
+  }, [recentlyPlayed, shelves]);
 
-  // Collection detail subview
+  // Collection Detail view (exact Aurora iOS clean artwork header)
   if (selectedCollection) {
     return (
-      <div className="p-6 space-y-6 pb-32">
+      <div className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]">
         <button
           type="button"
           onClick={onCloseCollection}
-          className="tactile-btn inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white/85"
+          className="aurora-press inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Kembali ke Beranda</span>
+          <span>Beranda</span>
         </button>
 
-        <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 p-6 rounded-3xl bg-gradient-to-br from-white/[0.07] via-white/[0.03] to-transparent border border-white/[0.10]">
+        <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
           <img
             src={upgradeArtworkURL(selectedCollection.item.thumbnailURL)}
             alt={selectedCollection.item.title}
-            className="w-44 h-44 rounded-2xl object-cover shadow-2xl border border-white/15 shrink-0"
+            className="w-44 h-44 rounded-[16px] object-cover bg-[#18191e] shrink-0"
           />
-          <div className="space-y-2.5 min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-cyan-300">
+          <div className="space-y-2 min-w-0">
+            <div className="text-[12px] font-semibold text-white/60 capitalize">
               {selectedCollection.item.kind}
-            </span>
-            <h1 className="text-3xl font-extrabold tracking-tight text-white">
+            </div>
+            <h1 className="text-[30px] font-bold tracking-tight text-white leading-tight">
               {selectedCollection.item.title}
             </h1>
-            <p className="text-sm text-white/60">
+            <p className="text-[13px] text-white/65">
               {selectedCollection.description || selectedCollection.item.subtitle}
               {selectedCollection.year ? ` • ${selectedCollection.year}` : ''}
             </p>
-            <div className="pt-2 flex items-center gap-3">
+            <div className="pt-2">
               <button
                 type="button"
                 disabled={selectedCollection.tracks.length === 0}
@@ -125,16 +135,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onPlayTrack(selectedCollection.tracks[0], selectedCollection.tracks, 'playlist');
                   }
                 }}
-                className="tactile-btn px-5 py-2.5 rounded-full bg-white text-[#080a10] font-bold text-xs flex items-center gap-2 shadow-lg disabled:opacity-40"
+                className="aurora-press px-5 py-2.5 rounded-full bg-white text-black font-semibold text-[13px] inline-flex items-center gap-2 disabled:opacity-40"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>Putar Semua ({selectedCollection.tracks.length})</span>
+                <span>Putar</span>
               </button>
             </div>
           </div>
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-0.5 pt-2">
           {selectedCollection.tracks.map((track, idx) => (
             <TrackRow
               key={`${track.id}_${idx}`}
@@ -158,144 +168,160 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }
 
   return (
-    <div className="p-6 space-y-7 pb-32">
-      {/* Header + Greeting + Refresh */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-white">{greetingLabel()}</h1>
-          <p className="text-xs text-white/50 mt-1">
-            YouTube Music Ad-Free • Spotify Smart Shuffle • Liquid Glass Desktop
-          </p>
+    <div className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]">
+      {/* Exact Aurora iOS Header: subtle "Beranda" + bold greeting, ZERO AI tagline */}
+      <div className="flex items-end justify-between gap-4">
+        <div className="space-y-1">
+          <div className="text-[13px] font-semibold text-white/65">Beranda</div>
+          <h1 className="text-[32px] font-bold tracking-tight text-white leading-none">
+            {greetingLabel()}
+          </h1>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-400/10 border border-amber-300/20">
-            <Flame className="w-4 h-4 text-amber-300" />
-            <span className="text-xs font-bold text-white font-mono-num">{streakDays} hari</span>
-            <span className="text-[11px] text-white/50">• {totalMinutes} mnt</span>
-          </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="tactile-btn h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white/85 flex items-center gap-2"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-cyan-300' : ''}`} />
-            <span>Segarkan</span>
-          </button>
-        </div>
+
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="aurora-press w-9 h-9 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white/75 hover:text-white flex items-center justify-center"
+          title="Segarkan Beranda"
+        >
+          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#6bdcff]' : ''}`} />
+        </button>
       </div>
 
-      {/* Mood Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {MOOD_CHIPS.map((chip) => {
-          const active = selectedMood === chip;
-          return (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => {
-                setSelectedMood(chip);
-                if (chip !== 'Semua') onSearchMood(`${chip} music`);
-              }}
-              className={`tactile-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border ${
-                active
-                  ? 'bg-white text-[#080a10] border-white'
-                  : 'bg-white/[0.05] text-white/75 border-white/[0.09] hover:bg-white/[0.11] hover:text-white'
-              }`}
-            >
-              {chip}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Spotify Desktop 3x2 Quick Picks Grid */}
-      {quickPickTracks.length > 0 && (
-        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {quickPickTracks.map((track) => {
+      {/* Exact Aurora iOS Compact Speed Dial Grid (3x2 on desktop, 2x3 on smaller) */}
+      {speedDialTracks.length > 0 && (
+        <section className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {speedDialTracks.map((track) => {
             const active = currentTrack?.id === track.id;
             return (
-              <div
+              <button
                 key={track.id}
-                onClick={() => onPlayTrack(track, quickPickTracks, 'home')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') onPlayTrack(track, quickPickTracks, 'home');
+                type="button"
+                onClick={() => onPlayTrack(track, speedDialTracks, 'home')}
+                className="aurora-press group flex items-center gap-2.5 p-1.5 pr-3 rounded-[12px] bg-[#18191e] hover:bg-[#1f2027] text-left"
+                style={{
+                  border: active
+                    ? '1px solid rgba(107, 220, 255, 0.55)'
+                    : '1px solid rgba(255, 255, 255, 0.08)',
                 }}
-                className={`tactile-btn group flex items-center gap-3 pr-3 rounded-2xl overflow-hidden border cursor-pointer ${
-                  active
-                    ? 'bg-white/[0.12] border-cyan-300/35 shadow-lg'
-                    : 'bg-white/[0.045] hover:bg-white/[0.09] border-white/[0.08]'
-                }`}
               >
                 <img
                   src={upgradeArtworkURL(track.thumbnailURL, track.id)}
                   alt={track.title}
-                  className="w-16 h-16 object-cover shrink-0"
+                  className="w-12 h-12 rounded-[8px] object-cover shrink-0 bg-[#101116]"
                 />
-                <div className="min-w-0 flex-1 py-2">
-                  <div className={`text-[13px] font-bold truncate ${active ? 'text-cyan-200' : 'text-white'}`}>
-                    {track.title}
-                  </div>
-                  <div className="text-[11px] text-white/50 truncate mt-0.5">{track.artist}</div>
-                </div>
-                <div className="w-9 h-9 rounded-full bg-white text-[#080a10] opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all flex items-center justify-center shadow-lg shrink-0">
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                </div>
-              </div>
+                <span className="text-[13px] font-semibold text-white line-clamp-2 leading-snug flex-1">
+                  {track.title}
+                </span>
+              </button>
             );
           })}
         </section>
       )}
 
-      {isLoadingCollection && (
-        <div className="text-xs text-cyan-200 animate-pulse">Memuat detail playlist / album...</div>
+      {/* Exact Aurora iOS Streak Banner Card (full-width aligned with Speed Dial grid) */}
+      <StreakBannerCard
+        streakDays={streakDays}
+        listenedToday={listenedToday}
+        onClick={onOpenStats}
+      />
+
+      {/* Exact Aurora iOS Mood Chips Row */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+        {MOOD_CHIPS.map((chip) => (
+          <button
+            key={chip}
+            type="button"
+            onClick={() => onSearchMood(chip)}
+            className="aurora-press shrink-0 px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] font-medium text-white/90"
+          >
+            {chip}
+          </button>
+        ))}
+      </div>
+
+      {/* Exact Aurora iOS "Lanjutkan" Horizontal Unboxed Square Cards with White Play Badge */}
+      {continueTracks.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-[20px] font-bold tracking-tight text-white">Lanjutkan</h2>
+          <div className="flex gap-4 overflow-x-auto pb-2">
+            {continueTracks.map((track) => (
+              <button
+                key={track.id}
+                type="button"
+                onClick={() => onPlayTrack(track, continueTracks, 'home')}
+                className="aurora-press group shrink-0 w-[162px] text-left space-y-2"
+              >
+                <div className="relative w-[162px] h-[162px] rounded-[14px] overflow-hidden bg-[#18191e]">
+                  <img
+                    src={upgradeArtworkURL(track.thumbnailURL, track.id)}
+                    alt={track.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                  {/* Exact Aurora iOS white circular play badge in bottom-right corner */}
+                  <div className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-white text-black shadow-md flex items-center justify-center group-hover:scale-105 transition-transform">
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  </div>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-[13.5px] font-semibold text-white truncate">{track.title}</div>
+                  <div className="text-[12px] text-white/60 truncate">
+                    {track.artist}
+                    {track.durationSeconds > 0 ? ` • ${formatDuration(track.durationSeconds)}` : ''}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
-      {/* Dynamic YouTube Music Shelves */}
+      {isLoadingCollection && (
+        <div className="text-[12.5px] text-white/60">Memuat playlist...</div>
+      )}
+
+      {/* Live YouTube Music Shelves — 100% UNBOXED artwork cards & clean track rows */}
       {shelves.map((shelf) => (
-        <section key={shelf.id} className="space-y-3.5">
-          <div className="flex items-end justify-between">
-            <div>
-              <h2 className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-                <span>{shelf.title}</span>
-                {shelf.layout === 'quickPicksTracks' && (
-                  <Sparkles className="w-4 h-4 text-cyan-300/80" />
-                )}
-              </h2>
-              {shelf.subtitle && <p className="text-xs text-white/45 mt-0.5">{shelf.subtitle}</p>}
-            </div>
+        <section key={shelf.id} className="space-y-3">
+          <div>
+            {shelf.subtitle && (
+              <div className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+                {shelf.subtitle}
+              </div>
+            )}
+            <h2 className="text-[20px] font-bold tracking-tight text-white">{shelf.title}</h2>
           </div>
 
           {shelf.collections.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
               {shelf.collections.map((col) => (
                 <button
                   key={col.id}
                   type="button"
                   onClick={() => onOpenCollection(col)}
-                  className="tactile-btn group text-left p-3 rounded-2xl bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.07] hover:border-white/[0.14] space-y-3"
+                  className="aurora-press group text-left space-y-2"
                 >
-                  <div className="relative aspect-square rounded-xl overflow-hidden bg-white/[0.06]">
+                  <div className="relative aspect-square rounded-[14px] overflow-hidden bg-[#18191e]">
                     {col.thumbnailURL ? (
                       <img
                         src={upgradeArtworkURL(col.thumbnailURL)}
                         alt={col.title}
                         loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
-                        <Disc3 className="w-10 h-10 text-white/25" />
+                        <Disc3 className="w-9 h-9 text-white/25" />
                       </div>
                     )}
-                    <div className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-white text-[#080a10] opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all shadow-xl flex items-center justify-center">
+                    <div className="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white text-black opacity-0 group-hover:opacity-100 transition-opacity shadow-md flex items-center justify-center">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </div>
                   </div>
-                  <div>
-                    <div className="text-[13px] font-bold text-white truncate">{col.title}</div>
-                    <div className="text-[11px] text-white/50 truncate mt-0.5">{col.subtitle}</div>
+                  <div className="space-y-0.5">
+                    <div className="text-[13.5px] font-semibold text-white truncate">{col.title}</div>
+                    <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
                   </div>
                 </button>
               ))}
@@ -303,7 +329,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
 
           {shelf.tracks.length > 0 && (
-            <div className="rounded-2xl bg-white/[0.025] border border-white/[0.06] p-2 space-y-0.5">
+            <div className="space-y-0.5">
               {shelf.tracks.slice(0, 8).map((track, idx) => (
                 <TrackRow
                   key={`${shelf.id}_${track.id}`}

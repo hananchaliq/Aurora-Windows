@@ -1,15 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Mic2,
-  Guitar,
-  ListMusic,
-  Radio,
   Sparkles,
-  Languages,
   Trash2,
   Copy,
   Check,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -28,16 +22,13 @@ import {
   transposeChord,
 } from '../core/guitarChordService';
 import { findActiveLyricIndex } from '../core/lrcParser';
-import { AudioVisualizer } from './AudioVisualizer';
 
 interface RightNowPlayingPanelProps {
   activeTab: RightPanelTab;
   onSelectTab: (tab: RightPanelTab) => void;
   onClose: () => void;
   currentTrack: Track | null;
-  isPlaying: boolean;
   currentTime: number;
-  duration: number;
   lyrics: TrackLyrics | null;
   isLoadingLyrics: boolean;
   translateLang: LyricsTranslateLang;
@@ -68,12 +59,10 @@ const ChordFretboardSVG: React.FC<{ chordName: string }> = ({ chordName }) => {
   const gridH = height - padTop - 10;
 
   return (
-    <div className="flex flex-col items-center p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-      <div className="text-xs font-bold text-cyan-200 mb-1">{diagram.symbol}</div>
+    <div className="flex flex-col items-center p-2.5 rounded-[14px] bg-[#18191e] border border-white/[0.08]">
+      <div className="text-[13px] font-bold text-[#6bdcff] mb-1">{diagram.symbol}</div>
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-        {/* Nut */}
-        <line x1={padX} y1={padTop} x2={padX + gridW} y2={padTop} stroke="#e2e8f0" strokeWidth={2.5} />
-        {/* Fret lines */}
+        <line x1={padX} y1={padTop} x2={padX + gridW} y2={padTop} stroke="#ffffff" strokeWidth={2.5} />
         {Array.from({ length: frets }).map((_, f) => {
           const y = padTop + ((f + 1) * gridH) / frets;
           return (
@@ -88,7 +77,6 @@ const ChordFretboardSVG: React.FC<{ chordName: string }> = ({ chordName }) => {
             />
           );
         })}
-        {/* Strings */}
         {Array.from({ length: strings }).map((_, s) => {
           const x = padX + (s * gridW) / (strings - 1);
           const fret = diagram.frets[s] ?? -1;
@@ -96,17 +84,17 @@ const ChordFretboardSVG: React.FC<{ chordName: string }> = ({ chordName }) => {
             <g key={s}>
               <line x1={x} y1={padTop} x2={x} y2={padTop + gridH} stroke="rgba(255,255,255,0.28)" strokeWidth={1} />
               {fret < 0 ? (
-                <text x={x} y={padTop - 8} textAnchor="middle" fill="#94a3b8" fontSize="9">
+                <text x={x} y={padTop - 8} textAnchor="middle" fill="#9ca3af" fontSize="9">
                   ×
                 </text>
               ) : fret === 0 ? (
-                <circle cx={x} cy={padTop - 10} r={3.2} fill="none" stroke="#6ef3c5" strokeWidth={1.3} />
+                <circle cx={x} cy={padTop - 10} r={3.2} fill="none" stroke="#47ebad" strokeWidth={1.3} />
               ) : (
                 <circle
                   cx={x}
                   cy={padTop + ((fret - 0.5) * gridH) / frets}
                   r={4.5}
-                  fill="#5ce1e6"
+                  fill="#6bdcff"
                 />
               )}
             </g>
@@ -122,9 +110,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   onSelectTab,
   onClose,
   currentTrack,
-  isPlaying,
   currentTime,
-  duration,
   lyrics,
   isLoadingLyrics,
   translateLang,
@@ -189,18 +175,18 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
     return transposeChord(firstChord, effectiveShift);
   }, [chordSheet, activeChordRowIdx, effectiveShift]);
 
-  const tabs: Array<{ id: RightPanelTab; label: string; icon: React.ReactNode }> = [
-    { id: 'lyrics', label: 'Lirik', icon: <Mic2 className="w-3.5 h-3.5" /> },
-    { id: 'chords', label: 'Chord', icon: <Guitar className="w-3.5 h-3.5" /> },
-    { id: 'queue', label: 'Antrean', icon: <ListMusic className="w-3.5 h-3.5" /> },
-    { id: 'sync', label: 'Bareng', icon: <Radio className="w-3.5 h-3.5" /> },
+  const tabs: Array<{ id: RightPanelTab; label: string }> = [
+    { id: 'lyrics', label: 'Lirik' },
+    { id: 'chords', label: 'Chord' },
+    { id: 'queue', label: 'Antrean' },
+    { id: 'sync', label: 'Bareng' },
   ];
 
   return (
-    <aside className="w-[348px] shrink-0 h-full border-l border-white/[0.07] bg-[#090b12]/90 backdrop-blur-2xl flex flex-col overflow-hidden pb-28">
-      {/* Header switcher */}
-      <div className="px-3.5 pt-3.5 pb-2.5 border-b border-white/[0.06] flex items-center justify-between gap-2">
-        <div className="flex-1 grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/[0.07]">
+    <aside className="w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden">
+      {/* Clean iOS segmented switcher */}
+      <div className="px-3.5 py-3 border-b border-white/[0.06] flex items-center gap-2">
+        <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#18191e]">
           {tabs.map((t) => {
             const active = activeTab === t.id;
             return (
@@ -208,14 +194,11 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => onSelectTab(t.id)}
-                className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-semibold transition-all ${
-                  active
-                    ? 'bg-white/[0.14] text-white shadow-sm'
-                    : 'text-white/50 hover:text-white/85'
+                className={`py-1 rounded-full text-[11.5px] font-semibold transition-colors ${
+                  active ? 'bg-white text-black' : 'text-white/65 hover:text-white'
                 }`}
               >
-                {t.icon}
-                <span>{t.label}</span>
+                {t.label}
               </button>
             );
           })}
@@ -223,51 +206,26 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/45 hover:text-white flex items-center justify-center"
-          aria-label="Tutup panel kanan"
+          className="w-7 h-7 rounded-full hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center"
+          aria-label="Tutup panel"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Compact Now Playing card with FFT visualizer */}
-      {currentTrack && (
-        <div className="px-4 py-3 border-b border-white/[0.06] bg-gradient-to-b from-white/[0.03] to-transparent">
-          <div className="flex items-center gap-3">
-            <img
-              src={upgradeArtworkURL(currentTrack.thumbnailURL, currentTrack.id)}
-              alt={currentTrack.title}
-              className="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-white truncate">{currentTrack.title}</div>
-              <div className="text-[11px] text-white/55 truncate">{currentTrack.artist}</div>
-            </div>
-          </div>
-          <div className="mt-2.5">
-            <AudioVisualizer isPlaying={isPlaying} barCount={26} height={18} />
-          </div>
-        </div>
-      )}
-
-      {/* TAB 1: SYNCED KARAOKE LYRICS + TRANSLATE */}
+      {/* LIRIK */}
       {activeTab === 'lyrics' && (
         <div className="flex-1 flex flex-col overflow-hidden">
-          <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.05]">
-            <div className="flex items-center gap-1.5 text-[11px] text-white/55">
-              <Languages className="w-3.5 h-3.5 text-cyan-300" />
-              <span>Terjemahan:</span>
-            </div>
-            <div className="flex items-center gap-1">
+          <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
+            <span className="text-[11.5px] text-white/55">Terjemahan</span>
+            <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#18191e]">
               {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => (
                 <button
                   key={lang}
                   type="button"
                   onClick={() => onTranslateChange(lang)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
-                    translateLang === lang
-                      ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-300/35'
-                      : 'bg-white/[0.05] text-white/55 hover:text-white'
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                    translateLang === lang ? 'bg-white text-black' : 'text-white/60 hover:text-white'
                   }`}
                 >
                   {lang === 'off' ? 'Asli' : lang === 'id' ? 'ID' : 'EN'}
@@ -278,9 +236,9 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
 
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5">
             {isLoadingLyrics ? (
-              <div className="text-xs text-white/45 py-10 text-center">Mencari lirik sinkron (LRCLIB)...</div>
+              <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
             ) : !lyrics || lyrics.lines.length === 0 ? (
-              <div className="text-xs text-white/45 py-10 text-center">
+              <div className="text-[13px] text-white/45 py-10 text-center">
                 Lirik belum tersedia untuk lagu ini.
               </div>
             ) : (
@@ -296,21 +254,19 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                     onClick={() => {
                       if (line.timeSeconds !== null) onSeekTo(line.timeSeconds);
                     }}
-                    className={`w-full text-left rounded-xl px-3 py-2 transition-all duration-200 ${
-                      isActive
-                        ? 'bg-white/[0.09] border border-cyan-300/25 shadow-sm scale-[1.01]'
-                        : 'hover:bg-white/[0.04] border border-transparent'
+                    className={`w-full text-left rounded-[12px] px-2.5 py-2 transition-colors ${
+                      isActive ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
                     }`}
                   >
                     <p
-                      className={`text-[14px] leading-snug font-semibold transition-colors ${
-                        isActive ? 'text-white' : isPast ? 'text-white/45' : 'text-white/65'
+                      className={`text-[15px] leading-snug font-semibold ${
+                        isActive ? 'text-white' : isPast ? 'text-white/40' : 'text-white/65'
                       }`}
                     >
                       {line.text}
                     </p>
                     {translateLang !== 'off' && (
-                      <p className="mt-1 text-[11px] text-cyan-200/80">
+                      <p className="mt-1 text-[12px] text-[#6bdcff]">
                         {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
                       </p>
                     )}
@@ -322,15 +278,17 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 2: SYNCED GUITAR CHORDS + TRANSPOSE + CAPO + FRETBOARD */}
+      {/* CHORD */}
       {activeTab === 'chords' && (
         <div className="flex-1 flex flex-col overflow-hidden">
           {!chordSheet ? (
-            <div className="text-xs text-white/45 py-12 text-center">Putar lagu untuk menampilkan chord gitar.</div>
+            <div className="text-[13px] text-white/45 py-12 text-center">
+              Putar lagu untuk menampilkan chord gitar.
+            </div>
           ) : (
             <>
               <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-[12.5px]">
                   <span className="text-white/60">
                     Nada Dasar:{' '}
                     <strong className="text-white">
@@ -344,16 +302,15 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                       setTranspose(easy.transpose);
                       setCapo(easy.capo);
                     }}
-                    className="tactile-btn px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-300/30 text-emerald-200 text-[10px] font-semibold flex items-center gap-1"
+                    className="aurora-press px-2.5 py-1 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[11px] font-semibold text-white"
                   >
-                    <Wand2 className="w-3 h-3" />
-                    <span>Kunci Mudah</span>
+                    Kunci Mudah
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                    <span className="text-white/55">Transpose</span>
+                <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
+                    <span className="text-white/60">Transpose</span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -374,8 +331,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                       </button>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                    <span className="text-white/55">Capo</span>
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
+                    <span className="text-white/60">Capo</span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -412,10 +369,10 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                       onClick={() => {
                         if (row.timeSeconds !== null) onSeekTo(row.timeSeconds);
                       }}
-                      className={`w-full text-left p-2.5 rounded-xl border transition-all ${
+                      className={`w-full text-left p-2.5 rounded-[12px] border transition-colors ${
                         active
-                          ? 'bg-cyan-400/12 border-cyan-300/35'
-                          : 'bg-white/[0.02] border-white/[0.05] hover:bg-white/[0.05]'
+                          ? 'bg-[#18191e] border-[#6bdcff]/40'
+                          : 'bg-transparent border-transparent hover:bg-white/[0.04]'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
@@ -423,19 +380,19 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                           {rowChords.map((c, ci) => (
                             <span
                               key={ci}
-                              className="font-mono-num text-xs font-bold text-cyan-200 px-2 py-0.5 rounded bg-cyan-400/15"
+                              className="font-mono-num text-[12px] font-bold text-[#6bdcff]"
                             >
                               {c}
                             </span>
                           ))}
                         </div>
                         {row.timeSeconds !== null && (
-                          <span className="font-mono-num text-[10px] text-white/40">
+                          <span className="font-mono-num text-[10.5px] text-white/40">
                             {formatDuration(row.timeSeconds)}
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-white/80 leading-snug">
+                      <p className="text-[12.5px] text-white/85 leading-snug">
                         {row.segments.map((s) => s.words).join('')}
                       </p>
                     </button>
@@ -447,11 +404,11 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 3: QUEUE + SMART SHUFFLE PILLS */}
+      {/* ANTREAN */}
       {activeTab === 'queue' && (
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1.5">
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
           {queue.length === 0 ? (
-            <div className="text-xs text-white/45 py-10 text-center">Antrean masih kosong.</div>
+            <div className="text-[13px] text-white/45 py-10 text-center">Antrean masih kosong.</div>
           ) : (
             queue.map((t, idx) => {
               const isCurrent = idx === currentIndex;
@@ -459,10 +416,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               return (
                 <div
                   key={`${t.id}_${idx}`}
-                  className={`group flex items-center gap-2.5 p-2 rounded-xl border transition-colors ${
-                    isCurrent
-                      ? 'bg-white/[0.11] border-cyan-300/30'
-                      : 'bg-transparent border-transparent hover:bg-white/[0.05]'
+                  className={`group flex items-center gap-2.5 p-2 rounded-[12px] transition-colors ${
+                    isCurrent ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
                   }`}
                 >
                   <button
@@ -473,28 +428,32 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                     <img
                       src={upgradeArtworkURL(t.thumbnailURL, t.id)}
                       alt={t.title}
-                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                      className="w-10 h-10 rounded-[8px] object-cover shrink-0 bg-[#18191e]"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className={`text-xs font-semibold truncate ${isCurrent ? 'text-cyan-200' : 'text-white'}`}>
+                        <span
+                          className={`text-[13px] font-semibold truncate ${
+                            isCurrent ? 'text-[#6bdcff]' : 'text-white'
+                          }`}
+                        >
                           {t.title}
                         </span>
                         {isSmart && (
-                          <span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-300/30 text-[9px] font-bold text-emerald-200">
+                          <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#47ebad]">
                             <Sparkles className="w-2.5 h-2.5" />
                             Smart
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-white/45 truncate">{t.artist}</div>
+                      <div className="text-[11.5px] text-white/55 truncate">{t.artist}</div>
                     </div>
                   </button>
                   {!isCurrent && (
                     <button
                       type="button"
                       onClick={() => onRemoveFromQueue(idx)}
-                      className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md hover:bg-white/10 text-white/45 hover:text-rose-300 flex items-center justify-center transition-all"
+                      className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-white/10 text-white/45 hover:text-[#ff578a] flex items-center justify-center"
                       title="Hapus dari antrean"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -507,30 +466,29 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 4: DENGAR BERSAMA (LISTEN TOGETHER LAN ROOM) */}
+      {/* DENGAR BERSAMA */}
       {activeTab === 'sync' && (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-cyan-400/10 via-indigo-400/8 to-transparent border border-white/10 space-y-3">
+          <div className="p-4 rounded-[18px] ios-card space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-xs font-bold text-white flex items-center gap-2">
-                <Radio className={`w-4 h-4 ${listenRoom.isActive ? 'text-emerald-300 animate-pulse' : 'text-cyan-300'}`} />
-                <span>Dengar Bersama (Wi-Fi LAN)</span>
-              </div>
+              <div className="text-[14px] font-bold text-white">Dengar Bersama</div>
               {listenRoom.isActive && (
-                <span className="text-[10px] font-mono-num px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-300/30">
+                <span className="text-[11px] font-mono-num text-[#47ebad] font-semibold">
                   {listenRoom.peersCount} pendengar
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-white/60 leading-relaxed">{listenRoom.statusMessage}</p>
+            <p className="text-[12px] text-white/60 leading-relaxed">{listenRoom.statusMessage}</p>
 
             {listenRoom.isActive ? (
               <div className="space-y-2.5 pt-1">
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between">
+                <div className="p-3 rounded-[12px] bg-[#0c0d12] border border-white/[0.08] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-white/45 uppercase">Kode Ruang</div>
-                    <div className="font-mono-num text-sm font-bold text-cyan-200">{listenRoom.roomCode}</div>
-                    <div className="font-mono-num text-[10px] text-white/50">{listenRoom.hostAddress}</div>
+                    <div className="text-[10.5px] text-white/45">Kode Ruang</div>
+                    <div className="font-mono-num text-[15px] font-bold text-[#6bdcff]">
+                      {listenRoom.roomCode}
+                    </div>
+                    <div className="font-mono-num text-[11px] text-white/55">{listenRoom.hostAddress}</div>
                   </div>
                   <button
                     type="button"
@@ -544,16 +502,16 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                         })
                         .catch(() => undefined);
                     }}
-                    className="tactile-btn px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-white flex items-center gap-1"
+                    className="aurora-press px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#212229] text-[11.5px] text-white flex items-center gap-1"
                   >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedCode ? <Check className="w-3.5 h-3.5 text-[#47ebad]" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedCode ? 'Disalin' : 'Salin'}</span>
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={onLeaveRoom}
-                  className="tactile-btn w-full py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-semibold text-rose-200"
+                  className="aurora-press w-full py-2 rounded-full bg-[#212229] hover:bg-[#ff578a]/20 text-[12.5px] font-semibold text-[#ff578a]"
                 >
                   Keluar dari Sesi
                 </button>
@@ -563,26 +521,26 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                 <button
                   type="button"
                   onClick={onHostRoom}
-                  className="tactile-btn w-full py-2.5 rounded-xl bg-white text-[#080a10] font-bold text-xs shadow-lg"
+                  className="aurora-press w-full py-2.5 rounded-full bg-white text-black font-semibold text-[13px]"
                 >
-                  Buat Ruang Host (AUR-XXXX)
+                  Buat Ruang Host
                 </button>
 
-                <div className="pt-2 border-t border-white/[0.08] space-y-2">
-                  <div className="text-[11px] font-semibold text-white/70">Gabung Ruang Teman</div>
+                <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+                  <div className="text-[12px] font-medium text-white/65">Gabung Ruang Teman</div>
                   <input
                     type="text"
                     value={joinHost}
                     onChange={(e) => setJoinHost(e.target.value)}
-                    placeholder="IP Host, misal 192.168.1.12:41891"
-                    className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/35 outline-none focus:border-cyan-300/45"
+                    placeholder="IP Host, misal 192.168.1.12:41729"
+                    className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none"
                   />
                   <input
                     type="text"
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="Kode Ruang, misal AUR-4821"
-                    className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/35 outline-none focus:border-cyan-300/45 font-mono-num"
+                    className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none font-mono-num"
                   />
                   <button
                     type="button"
@@ -591,7 +549,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                         onJoinRoom(joinHost.trim(), joinCode.trim());
                       }
                     }}
-                    className="tactile-btn w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white"
+                    className="aurora-press w-full py-2 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white"
                   >
                     Gabung Sekarang
                   </button>

@@ -14,8 +14,10 @@ import {
 import { findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
 import { normalizeFragmentedMP4Buffer } from '../electron/services/mp4Normalizer';
 import {
-  DEFAULT_LIQUID_GLASS_CONFIG,
+  EQ_PRESETS,
+  MOOD_PRESETS,
   formatDuration,
+  upgradeArtworkURL,
   type Track,
 } from '../src/types/music';
 
@@ -52,17 +54,16 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
 }
 
 describe('Aurora Windows v1.0.1 Core Engine Tests', () => {
-  it('matches exact Liquid Glass default optics from reference screenshot', () => {
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.refraction).toBe(13);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.chromatic).toBe(6);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.bezelWidth).toBe(20);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.barBlur).toBe(7);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.tintOpacity).toBe(38);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.saturation).toBe(220);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.loupePop).toBeCloseTo(1.06, 2);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.jelly).toBeCloseTo(0.7, 2);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.alwaysShowLens).toBe(false);
-    expect(DEFAULT_LIQUID_GLASS_CONFIG.overLight).toBe(false);
+  it('upgrades artwork URLs cleanly and provides complete EQ & Mood presets', () => {
+    expect(
+      upgradeArtworkURL('https://lh3.googleusercontent.com/abc=w120-h120-l90-rj', 'x')
+    ).toBe('https://lh3.googleusercontent.com/abc=w800-h800-l90-rj');
+    expect(upgradeArtworkURL(undefined, '4NRXx6U8ABQ')).toBe(
+      'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg'
+    );
+    expect(Object.keys(EQ_PRESETS).length).toBeGreaterThanOrEqual(8);
+    expect(MOOD_PRESETS.slowed.rate).toBeLessThan(1.0);
+    expect(MOOD_PRESETS.nightcore.rate).toBeGreaterThan(1.0);
   });
 
   it('prioritizes YouTube Music history and filters unpopular obscure tracks', () => {
