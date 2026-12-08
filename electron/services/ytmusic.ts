@@ -1,0 +1,574 @@
+import crypto from 'crypto';
+
+export interface YTMusicCookieSession {
+  cookies: Record<string, string>;
+  updatedAt: number;
+  profile?: {
+    displayName: string;
+    handle?: string;
+    avatarURL?: string;
+  };
+}
+
+export interface InnerTubeProfile {
+  clientName: string;
+  clientVersion: string;
+  clientId: string;
+  userAgent: string;
+  host: string;
+  osName?: string;
+  osVersion?: string;
+  deviceModel?: string;
+}
+
+export const INNERTUBE_PROFILES: Record<string, InnerTubeProfile> = {
+  webRemix: {
+    clientName: 'WEB_REMIX',
+    clientVersion: '1.20250317.01.00',
+    clientId: '67',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+    host: 'https://music.youtube.com',
+  },
+  visionOS01: {
+    clientName: 'VISIONOS',
+    clientVersion: '0.1',
+    clientId: '101',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    host: 'https://www.youtube.com',
+    osName: 'visionOS',
+    osVersion: '1.0',
+    deviceModel: 'RealityDevice14,1',
+  },
+  visionOS102: {
+    clientName: 'VISIONOS',
+    clientVersion: '1.02',
+    clientId: '101',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    host: 'https://www.youtube.com',
+    osName: 'visionOS',
+    osVersion: '1.2',
+    deviceModel: 'RealityDevice14,1',
+  },
+  iosProducer: {
+    clientName: 'IOS_PRODUCER',
+    clientVersion: '0.10',
+    clientId: '71',
+    userAgent: 'com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)',
+    host: 'https://www.youtube.com',
+    osName: 'iOS',
+    osVersion: '17.5.1',
+    deviceModel: 'iPhone16,2',
+  },
+};
+
+export function createSAPISIDHash(
+  sapisid: string,
+  origin = 'https://music.youtube.com',
+  timestamp = Math.floor(Date.now() / 1000)
+): string {
+  const digest = crypto.createHash('sha1').update(`${timestamp} ${sapisid} ${origin}`).digest('hex');
+  return `SAPISIDHASH ${timestamp}_${digest}`;
+}
+
+export function extractVisitorData(raw: string): string | null {
+  const patterns = [
+    /"VISITOR_DATA"\s*:\s*"([^"]+)"/,
+    /"visitorData"\s*:\s*"([^"]+)"/,
+    /\["(Cg[A-Za-z0-9_%-]{18,})"/,
+  ];
+  for (const re of patterns) {
+    const m = raw.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+let cachedVisitorData: { value: string; fetchedAt: number } | null = null;
+
+export async function getVisitorData(forceRefresh = false): Promise<string | undefined> {
+  if (!forceRefresh && cachedVisitorData && Date.now() - cachedVisitorData.fetchedAt < 30 * 60_000) {
+    return cachedVisitorData.value;
+  }
+  const urls = [
+    'https://music.youtube.com/sw.js_data',
+    'https://www.youtube.com/watch?v=5F28ye50-Kc&hl=en',
+  ];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': INNERTUBE_PROFILES.webRemix.userAgent, 'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8' },
+      });
+      if (!res.ok) continue;
+      const text = await res.text();
+      const extracted = extractVisitorData(text);
+      if (extracted) {
+        cachedVisitorData = { value: extracted, fetchedAt: Date.now() };
+        return extracted;
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+  return cachedVisitorData?.value;
+}
+
+export async function innerTubePost(
+  endpoint: string,
+  body: Record<string, unknown>,
+  profile: InnerTubeProfile = INNERTUBE_PROFILES.webRemix,
+  session?: YTMusicCookieSession | null,
+  forceVisitorRefresh = false
+): Promise<Record<string, unknown>> {
+  const visitorData = await getVisitorData(forceVisitorRefresh);
+  const clientCtx: Record<string, unknown> = {
+    clientName: profile.clientName,
+    clientVersion: profile.clientVersion,
+    hl: 'id',
+    gl: 'ID',
+  };
+  if (visitorData) clientCtx.visitorData = visitorData;
+  if (profile.osName) clientCtx.osName = profile.osName;
+  if (profile.osVersion) clientCtx.osVersion = profile.osVersion;
+  if (profile.deviceModel) clientCtx.deviceModel = profile.deviceModel;
+
+  const payload = {
+    ...body,
+    context: {
+      client: clientCtx,
+    },
+  };
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': profile.userAgent,
+    'X-YouTube-Client-Name': profile.clientId,
+    'X-YouTube-Client-Version': profile.clientVersion,
+    Origin: profile.host,
+    Referer: `${profile.host}/`,
+    'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+  };
+  if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
+
+  if (session?.cookies) {
+    const sapisid = session.cookies.SAPISID || session.cookies['__Secure-3PAPISID'];
+    if (sapisid) {
+      headers.Authorization = createSAPISIDHash(sapisid, profile.host);
+      headers['X-Origin'] = profile.host;
+      headers['X-Goog-AuthUser'] = '0';
+      headers.Cookie = Object.entries(session.cookies)
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+    }
+  }
+
+  const res = await fetch(`${profile.host}/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`InnerTube ${endpoint} HTTP ${res.status}`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
+// MARK: - InnerTube Parsers (Ported 1:1 from Aurora iOS)
+
+export function parsePlayCountEstimate(raw: string): number | undefined {
+  const lower = raw.toLowerCase();
+  const hasMetricUnit = /(pemutaran|plays?|views?|ditonton|x diputar)/i.test(lower);
+  if (!hasMetricUnit) return undefined;
+
+  const m = lower.match(/(\d+(?:[.,]\d+)?)\s*(rb|jt|m|b|k)?\s*(?:pemutaran|plays?|views?|ditonton)/i);
+  if (!m) return undefined;
+  let numStr = m[1];
+  const suffix = (m[2] || '').toLowerCase();
+
+  if (suffix) {
+    numStr = numStr.replace(',', '.');
+    const base = parseFloat(numStr);
+    if (!Number.isFinite(base)) return undefined;
+    if (suffix === 'b') return Math.round(base * 1_000_000_000);
+    if (suffix === 'm') {
+      // Indonesian "M" = Miliar (1B), English "M" = Million (1M)
+      const isIndo = lower.includes('pemutaran') || lower.includes('ditonton');
+      return Math.round(base * (isIndo ? 1_000_000_000 : 1_000_000));
+    }
+    if (suffix === 'jt') return Math.round(base * 1_000_000);
+    if (suffix === 'rb' || suffix === 'k') return Math.round(base * 1_000);
+    return Math.round(base);
+  }
+  const plain = parseInt(numStr.replace(/[.,]/g, ''), 10);
+  return Number.isFinite(plain) ? plain : undefined;
+}
+
+export function parseDurationText(text: string): number {
+  const parts = text.trim().split(':').map((p) => parseInt(p, 10));
+  if (parts.some((n) => Number.isNaN(n))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+function runsText(obj: any): string {
+  if (!obj) return '';
+  if (typeof obj === 'string') return obj;
+  if (Array.isArray(obj.runs)) {
+    return obj.runs.map((r: any) => r?.text ?? '').join('');
+  }
+  return obj.simpleText ?? '';
+}
+
+function bestThumbnail(renderer: any): string | undefined {
+  const thumbs =
+    renderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+    renderer?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+    renderer?.thumbnail?.thumbnails ||
+    [];
+  if (!Array.isArray(thumbs) || thumbs.length === 0) return undefined;
+  return thumbs[thumbs.length - 1]?.url;
+}
+
+function parseResponsiveTrack(item: any): any | null {
+  const videoId =
+    item?.playlistItemData?.videoId ||
+    item?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+    item?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.navigationEndpoint?.watchEndpoint?.videoId;
+  if (!videoId || typeof videoId !== 'string') return null;
+
+  const cols = item?.flexColumns || [];
+  const title = runsText(cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text).trim();
+  if (!title) return null;
+
+  const subRuns = cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+  const subParts = subRuns
+    .map((r: any) => (r?.text ?? '').trim())
+    .filter((s: string) => s && s !== '•' && s !== '·' && s !== 'Lagu' && s !== 'Song' && s !== 'Video');
+
+  let artist = 'YouTube Music';
+  let durationSeconds = 0;
+  let playCountEstimate: number | undefined;
+
+  for (const part of subParts) {
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(part)) {
+      durationSeconds = parseDurationText(part);
+    } else if (parsePlayCountEstimate(part) !== undefined) {
+      playCountEstimate = parsePlayCountEstimate(part);
+    } else if (artist === 'YouTube Music') {
+      artist = part;
+    }
+  }
+
+  const fixedCols = item?.fixedColumns || [];
+  if (durationSeconds === 0 && fixedCols.length > 0) {
+    const fixedText = runsText(fixedCols[0]?.musicResponsiveListItemFixedColumnRenderer?.text);
+    if (/^\d{1,2}:\d{2}/.test(fixedText)) {
+      durationSeconds = parseDurationText(fixedText);
+    }
+  }
+
+  return {
+    id: videoId,
+    title,
+    artist,
+    durationSeconds,
+    thumbnailURL: bestThumbnail(item),
+    playCountEstimate,
+    playlistId:
+      item?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.playlistId,
+  };
+}
+
+function parseTwoRowItem(item: any): { track?: any; collection?: any } {
+  const title = runsText(item?.title).trim();
+  const subtitle = runsText(item?.subtitle).trim();
+  const thumb = bestThumbnail(item);
+  const nav = item?.navigationEndpoint;
+  const watch = nav?.watchEndpoint;
+  const browse = nav?.browseEndpoint;
+
+  if (watch?.videoId) {
+    return {
+      track: {
+        id: watch.videoId,
+        title: title || 'Tanpa Judul',
+        artist: subtitle.split('•')[0]?.trim() || 'YouTube Music',
+        durationSeconds: 0,
+        thumbnailURL: thumb,
+        playlistId: watch.playlistId,
+        playCountEstimate: parsePlayCountEstimate(subtitle),
+      },
+    };
+  }
+  if (browse?.browseId && title) {
+    const bid: string = browse.browseId;
+    const kind = bid.startsWith('UC')
+      ? 'artist'
+      : bid.startsWith('MPRE')
+        ? 'album'
+        : bid === 'VLLM'
+          ? 'likedSongs'
+          : 'playlist';
+    return {
+      collection: {
+        id: bid,
+        title,
+        subtitle,
+        thumbnailURL: thumb,
+        kind,
+        browseId: bid,
+      },
+    };
+  }
+  return {};
+}
+
+export async function fetchHomeShelves(session?: YTMusicCookieSession | null) {
+  const json: any = await innerTubePost('browse', { browseId: 'FEmusic_home' }, INNERTUBE_PROFILES.webRemix, session);
+  const tabs = json?.contents?.singleColumnBrowseResultsRenderer?.tabs || [];
+  const sections = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const shelves: any[] = [];
+
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const carousel = sec?.musicCarouselShelfRenderer;
+    const listShelf = sec?.musicShelfRenderer;
+    const header =
+      carousel?.header?.musicCarouselShelfBasicHeaderRenderer ||
+      listShelf?.title;
+    const title = runsText(header?.title || listShelf?.title).trim();
+    const subtitle = runsText(header?.strapline).trim() || undefined;
+    const contents = carousel?.contents || listShelf?.contents || [];
+
+    const tracks: any[] = [];
+    const collections: any[] = [];
+    for (const c of contents) {
+      if (c?.musicResponsiveListItemRenderer) {
+        const t = parseResponsiveTrack(c.musicResponsiveListItemRenderer);
+        if (t) tracks.push(t);
+      } else if (c?.musicTwoRowItemRenderer) {
+        const parsed = parseTwoRowItem(c.musicTwoRowItemRenderer);
+        if (parsed.track) tracks.push(parsed.track);
+        if (parsed.collection) collections.push(parsed.collection);
+      }
+    }
+    if (tracks.length > 0 || collections.length > 0) {
+      const lower = title.toLowerCase();
+      const isQuickPicks = lower.includes('pilihan cepat') || lower.includes('quick picks');
+      shelves.push({
+        id: `shelf_${i}_${title}`,
+        title: title || 'Rekomendasi',
+        subtitle,
+        layout: isQuickPicks ? 'quickPicksTracks' : 'horizontalCards',
+        tracks,
+        collections,
+      });
+    }
+  }
+  return shelves;
+}
+
+const FILTER_PARAMS: Record<string, string> = {
+  songs: 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV',
+  albums: 'EgWKAQIYAWoMEAMQBBAJEAoQBRAV',
+  artists: 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV',
+  playlists: 'EgeKAQQoAEABagwQAxAEEAkQChAFEBU=',
+};
+
+export async function searchYTMusic(
+  query: string,
+  filter: string = 'songs',
+  session?: YTMusicCookieSession | null
+) {
+  const body: Record<string, unknown> = { query };
+  if (FILTER_PARAMS[filter]) body.params = FILTER_PARAMS[filter];
+  const json: any = await innerTubePost('search', body, INNERTUBE_PROFILES.webRemix, session);
+  const tabs = json?.contents?.tabbedSearchResultsRenderer?.tabs || [];
+  const sections = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+
+  const tracks: any[] = [];
+  const collections: any[] = [];
+  const seenTrack = new Set<string>();
+  const seenCol = new Set<string>();
+
+  for (const sec of sections) {
+    const shelf = sec?.musicShelfRenderer;
+    const cardShelf = sec?.musicCardShelfRenderer;
+    if (cardShelf) {
+      const vid = cardShelf?.title?.runs?.[0]?.navigationEndpoint?.watchEndpoint?.videoId;
+      if (vid && !seenTrack.has(vid)) {
+        seenTrack.add(vid);
+        tracks.push({
+          id: vid,
+          title: runsText(cardShelf.title),
+          artist: runsText(cardShelf.subtitle).split('•')[1]?.trim() || runsText(cardShelf.subtitle) || 'YouTube Music',
+          durationSeconds: 0,
+          thumbnailURL: bestThumbnail(cardShelf),
+        });
+      }
+    }
+    for (const c of shelf?.contents || []) {
+      const item = c?.musicResponsiveListItemRenderer;
+      if (!item) continue;
+      const track = parseResponsiveTrack(item);
+      if (track) {
+        if (!seenTrack.has(track.id)) {
+          seenTrack.add(track.id);
+          tracks.push(track);
+        }
+        continue;
+      }
+      const browseId = item?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (browseId && !seenCol.has(browseId)) {
+        seenCol.add(browseId);
+        const title = runsText(item?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+        const subtitle = runsText(item?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
+        if (title) {
+          collections.push({
+            id: browseId,
+            title,
+            subtitle,
+            thumbnailURL: bestThumbnail(item),
+            kind: browseId.startsWith('UC') ? 'artist' : browseId.startsWith('MPRE') ? 'album' : 'playlist',
+            browseId,
+          });
+        }
+      }
+    }
+  }
+  return { tracks, collections };
+}
+
+export async function fetchNextUpTracks(
+  videoId: string,
+  playlistId?: string,
+  session?: YTMusicCookieSession | null
+): Promise<{ upNext: any[]; lyricsBrowseId?: string }> {
+  const body: Record<string, unknown> = {
+    videoId,
+    isAudioOnly: true,
+    playlistId: playlistId || `RDAMVM${videoId}`,
+  };
+  const json: any = await innerTubePost('next', body, INNERTUBE_PROFILES.webRemix, session);
+  const tabs =
+    json?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
+
+  const upNext: any[] = [];
+  let lyricsBrowseId: string | undefined;
+
+  for (const t of tabs) {
+    const tab = t?.tabRenderer;
+    const title = (tab?.title || '').toLowerCase();
+    if (title.includes('lirik') || title.includes('lyric')) {
+      lyricsBrowseId = tab?.endpoint?.browseEndpoint?.browseId;
+    }
+    const items =
+      tab?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
+    for (const entry of items) {
+      const r =
+        entry?.playlistPanelVideoRenderer ||
+        entry?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+      if (!r?.videoId) continue;
+      const longText = runsText(r.longBylineText);
+      const shortText = runsText(r.shortBylineText);
+      upNext.push({
+        id: r.videoId,
+        title: runsText(r.title) || 'Tanpa Judul',
+        artist: shortText.split('•')[0]?.trim() || longText.split('•')[0]?.trim() || 'YouTube Music',
+        durationSeconds: parseDurationText(runsText(r.lengthText)),
+        thumbnailURL: bestThumbnail(r),
+        playCountEstimate: parsePlayCountEstimate(longText),
+      });
+    }
+  }
+  return { upNext, lyricsBrowseId };
+}
+
+export async function fetchHistory(session?: YTMusicCookieSession | null): Promise<any[]> {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) return [];
+  const json: any = await innerTubePost('browse', { browseId: 'FEmusic_history' }, INNERTUBE_PROFILES.webRemix, session);
+  const tabs = json?.contents?.singleColumnBrowseResultsRenderer?.tabs || [];
+  const sections = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const tracks: any[] = [];
+  const seen = new Set<string>();
+  for (const sec of sections) {
+    for (const c of sec?.musicShelfRenderer?.contents || []) {
+      const t = parseResponsiveTrack(c?.musicResponsiveListItemRenderer);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        tracks.push(t);
+      }
+    }
+  }
+  return tracks;
+}
+
+export async function fetchCollectionDetail(browseId: string, itemFallback: any, session?: YTMusicCookieSession | null) {
+  const json: any = await innerTubePost('browse', { browseId }, INNERTUBE_PROFILES.webRemix, session);
+  const tracks: any[] = [];
+  const seen = new Set<string>();
+
+  function walk(node: any) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const x of node) walk(x);
+      return;
+    }
+    if (node.musicResponsiveListItemRenderer) {
+      const t = parseResponsiveTrack(node.musicResponsiveListItemRenderer);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        tracks.push(t);
+      }
+      return;
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') walk(val);
+    }
+  }
+  walk(json?.contents);
+  return {
+    item: itemFallback,
+    tracks,
+  };
+}
+
+export async function fetchLikedSongs(session?: YTMusicCookieSession | null) {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) return [];
+  const detail = await fetchCollectionDetail('VLLM', { id: 'VLLM', title: 'Disukai', subtitle: '', kind: 'likedSongs', browseId: 'VLLM' }, session);
+  return detail.tracks;
+}
+
+export async function fetchLibraryCollections(browseId: 'FEmusic_liked_playlists' | 'FEmusic_liked_albums', session?: YTMusicCookieSession | null) {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) return [];
+  const json: any = await innerTubePost('browse', { browseId }, INNERTUBE_PROFILES.webRemix, session);
+  const cols: any[] = [];
+  const seen = new Set<string>();
+  function walk(node: any) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const x of node) walk(x);
+      return;
+    }
+    if (node.musicTwoRowItemRenderer) {
+      const parsed = parseTwoRowItem(node.musicTwoRowItemRenderer);
+      if (parsed.collection && !seen.has(parsed.collection.id)) {
+        seen.add(parsed.collection.id);
+        cols.push(parsed.collection);
+      }
+      return;
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') walk(val);
+    }
+  }
+  walk(json?.contents);
+  return cols;
+}
+
+export async function setLikeStatus(videoId: string, like: boolean, session?: YTMusicCookieSession | null) {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) return false;
+  const endpoint = like ? 'like/like' : 'like/removelike';
+  await innerTubePost(endpoint, { target: { videoId } }, INNERTUBE_PROFILES.webRemix, session);
+  return true;
+}

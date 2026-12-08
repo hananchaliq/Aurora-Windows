@@ -1,0 +1,41 @@
+name: Build Aurora-Windows v1.0.1
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Typecheck & Unit Tests
+        run: |
+          pnpm run typecheck
+          pnpm test
+
+      - name: Build & Package Portable EXE
+        run: pnpm run package:win
+
+      - name: Upload Aurora-Windows Portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Windows-v1.0.1-Portable
+          path: release/Aurora-Windows-*-Portable.exe
