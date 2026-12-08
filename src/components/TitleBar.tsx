@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Minus, Square, X, Search, User, Copy } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Search, User } from 'lucide-react';
 import type { YTMusicSessionSummary } from '../types/music';
-import { TactileGlassButton } from './AuroraMotion';
+import { AURORA_SPRINGS, TactileGlassButton } from './AuroraMotion';
 
 interface TitleBarProps {
   searchQuery: string;
@@ -11,6 +12,13 @@ interface TitleBarProps {
   onOpenProfile: () => void;
 }
 
+/**
+ * Authentic macOS Window Controls on Top-Left (Windows Desktop Exclusive):
+ * - Exact macOS palette: Close #FF5F57 (#E0443E), Minimize #FEBC2E (#DEA123), Maximize #28C840 (#1AAB29)
+ * - 12px circles spaced 8px apart
+ * - Hovering ANY dot reveals ALL 3 dark macOS glyphs simultaneously with spring scale+opacity
+ * - Pressing squishes (0.90) & darkens; unfocused window smoothly desaturates all 3 dots to #3A3B40
+ */
 export const TitleBar: React.FC<TitleBarProps> = ({
   searchQuery,
   onSearchChange,
@@ -19,7 +27,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenProfile,
 }) => {
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
+  const [lightsHovered, setLightsHovered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const api = window.auroraAPI;
+    let unsubFocus: (() => void) | undefined;
+    let unsubMax: (() => void) | undefined;
+
+    if (api?.window) {
+      void api.window.isFocused().then((f) => setIsFocused(Boolean(f))).catch(() => undefined);
+      void api.window.isMaximized().then((m) => setIsMaximized(Boolean(m))).catch(() => undefined);
+      unsubFocus = api.window.onFocusChanged(setIsFocused);
+      unsubMax = api.window.onMaximizeChanged(setIsMaximized);
+    }
+
+    const onBlur = () => setIsFocused(false);
+    const onFocus = () => setIsFocused(true);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      unsubFocus?.();
+      unsubMax?.();
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -48,14 +83,138 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     if (typeof max === 'boolean') setIsMaximized(max);
   };
 
+  const activeColors = isFocused || lightsHovered;
+
   return (
-    <header className="titlebar-drag h-11 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#050508] z-40">
-      {/* Clean native app wordmark — no AI version badges */}
-      <div className="flex items-center gap-2 min-w-[180px]">
-        <span className="text-[14px] font-bold tracking-tight text-white">Aurora</span>
+    <header
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('.titlebar-no-drag')) return;
+        void handleToggleMax();
+      }}
+      className="titlebar-drag h-11 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#08090c] z-40"
+    >
+      {/* Top-Left: Exact macOS Traffic Lights + clean hairline + Aurora display wordmark */}
+      <div className="flex items-center gap-3.5 min-w-[190px]">
+        <div
+          onMouseEnter={() => setLightsHovered(true)}
+          onMouseLeave={() => setLightsHovered(false)}
+          className="titlebar-no-drag flex items-center gap-[8px] py-1.5 px-0.5"
+          role="group"
+          aria-label="Kontrol Jendela"
+        >
+          {/* Close (#FF5F57) */}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9, filter: 'brightness(0.84)' }}
+            transition={AURORA_SPRINGS.tactileBounce}
+            onClick={() => void window.auroraAPI?.window.close()}
+            aria-label="Tutup Jendela"
+            title="Tutup"
+            className="w-[12px] h-[12px] rounded-full flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/50"
+            style={{
+              backgroundColor: activeColors ? '#FF5F57' : '#3A3B40',
+              boxShadow: activeColors
+                ? 'inset 0 0 0 0.5px #E0443E'
+                : 'inset 0 0 0 0.5px rgba(255,255,255,0.10)',
+            }}
+          >
+            <motion.svg
+              viewBox="0 0 8 8"
+              className="w-[7px] h-[7px]"
+              initial={false}
+              animate={{ opacity: lightsHovered ? 1 : 0, scale: lightsHovered ? 1 : 0.65 }}
+              transition={AURORA_SPRINGS.tactileBounce}
+            >
+              <path
+                d="M1.7 1.7L6.3 6.3M6.3 1.7L1.7 6.3"
+                stroke="#4D0000"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </motion.svg>
+          </motion.button>
+
+          {/* Minimize (#FEBC2E) */}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9, filter: 'brightness(0.84)' }}
+            transition={AURORA_SPRINGS.tactileBounce}
+            onClick={() => void window.auroraAPI?.window.minimize()}
+            aria-label="Kecilkan Jendela"
+            title="Perkecil"
+            className="w-[12px] h-[12px] rounded-full flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/50"
+            style={{
+              backgroundColor: activeColors ? '#FEBC2E' : '#3A3B40',
+              boxShadow: activeColors
+                ? 'inset 0 0 0 0.5px #DEA123'
+                : 'inset 0 0 0 0.5px rgba(255,255,255,0.10)',
+            }}
+          >
+            <motion.svg
+              viewBox="0 0 8 8"
+              className="w-[7px] h-[7px]"
+              initial={false}
+              animate={{ opacity: lightsHovered ? 1 : 0, scale: lightsHovered ? 1 : 0.65 }}
+              transition={AURORA_SPRINGS.tactileBounce}
+            >
+              <path
+                d="M1.4 4H6.6"
+                stroke="#6F4900"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </motion.svg>
+          </motion.button>
+
+          {/* Maximize / Fullscreen (#28C840) */}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9, filter: 'brightness(0.84)' }}
+            transition={AURORA_SPRINGS.tactileBounce}
+            onClick={() => void handleToggleMax()}
+            aria-label={isMaximized ? 'Pulihkan Ukuran Jendela' : 'Maksimalkan Jendela'}
+            title={isMaximized ? 'Pulihkan' : 'Maksimalkan'}
+            className="w-[12px] h-[12px] rounded-full flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/50"
+            style={{
+              backgroundColor: activeColors ? '#28C840' : '#3A3B40',
+              boxShadow: activeColors
+                ? 'inset 0 0 0 0.5px #1AAB29'
+                : 'inset 0 0 0 0.5px rgba(255,255,255,0.10)',
+            }}
+          >
+            <motion.svg
+              viewBox="0 0 8 8"
+              className="w-[7px] h-[7px]"
+              initial={false}
+              animate={{ opacity: lightsHovered ? 1 : 0, scale: lightsHovered ? 1 : 0.65 }}
+              transition={AURORA_SPRINGS.tactileBounce}
+            >
+              {isMaximized ? (
+                <path
+                  d="M1.8 4.4H3.6V6.2M6.2 3.6H4.4V1.8"
+                  stroke="#004D0D"
+                  strokeWidth="1.15"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  fill="none"
+                />
+              ) : (
+                <>
+                  <polygon points="1.6,1.6 4.7,1.6 1.6,4.7" fill="#004D0D" />
+                  <polygon points="6.4,6.4 3.3,6.4 6.4,3.3" fill="#004D0D" />
+                </>
+              )}
+            </motion.svg>
+          </motion.button>
+        </div>
+
+        <div className="w-px h-3.5 bg-white/[0.08]" />
+        <span className="font-display text-[14px] font-bold tracking-[-0.02em] text-white/95">
+          Aurora
+        </span>
       </div>
 
-      {/* Centered iOS-style dark search capsule */}
+      {/* Centered matte Apple-style search capsule */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -71,7 +230,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Cari lagu, album, artis..."
-            className="w-full h-8 pl-9 pr-8 rounded-full bg-[#18191e] hover:bg-[#1f2027] focus:bg-[#212229] border border-white/[0.08] text-[12.5px] text-white placeholder:text-white/45 outline-none transition-colors"
+            className="w-full h-8 pl-9 pr-8 rounded-full bg-[#15161c] hover:bg-[#1c1e26] focus:bg-[#1e2028] border border-white/[0.08] text-[12.5px] text-white placeholder:text-white/42 outline-none transition-colors"
           />
           {searchQuery && (
             <button
@@ -86,13 +245,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </div>
       </form>
 
-      {/* Quiet account trigger + native Windows window controls */}
-      <div className="titlebar-no-drag flex items-center gap-1.5">
+      {/* Right: Quiet account trigger only (macOS controls are on Top-Left!) */}
+      <div className="titlebar-no-drag flex items-center justify-end min-w-[190px]">
         <TactileGlassButton
           pressedScale={0.95}
           hoverLift={0}
           onClick={onOpenProfile}
-          className="h-7 px-2.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12px] font-medium text-white/85 flex items-center gap-2 transition-colors"
+          className="h-7 px-2.5 rounded-full bg-[#15161c] hover:bg-[#1e2028] border border-white/[0.08] text-[12px] font-medium text-white/85 flex items-center gap-2 transition-colors"
           title="Akun & Profil Kamu"
         >
           {session.profile?.avatarURL ? (
@@ -104,39 +263,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           ) : (
             <User className="w-3.5 h-3.5 text-white/70" />
           )}
-          <span className="max-w-[120px] truncate">
+          <span className="max-w-[132px] truncate">
             {session.isSignedIn ? session.profile?.displayName || 'Akun YT Music' : 'Masuk'}
           </span>
         </TactileGlassButton>
-
-        <div className="w-px h-3.5 bg-white/[0.08] mx-1" />
-
-        <div className="flex items-center">
-          <button
-            type="button"
-            onClick={() => void window.auroraAPI?.window.minimize()}
-            className="w-8 h-8 rounded hover:bg-white/[0.08] flex items-center justify-center text-white/60 hover:text-white transition-colors"
-            aria-label="Minimize"
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleToggleMax()}
-            className="w-8 h-8 rounded hover:bg-white/[0.08] flex items-center justify-center text-white/60 hover:text-white transition-colors"
-            aria-label="Maximize"
-          >
-            {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => void window.auroraAPI?.window.close()}
-            className="w-8 h-8 rounded hover:bg-[#e81123] flex items-center justify-center text-white/60 hover:text-white transition-colors"
-            aria-label="Close"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
       </div>
     </header>
   );

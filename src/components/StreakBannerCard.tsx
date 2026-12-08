@@ -67,7 +67,7 @@ export const StreakBannerCard: React.FC<StreakBannerCardProps> = ({
           <Flame
             className={`w-8 h-8 ${
               isLit
-                ? 'text-[#ff7038] fill-[#ff8a3d] drop-shadow-[0_0_12px_rgba(255,112,56,0.5)]'
+                ? 'text-[#ff7038] fill-[#ff8a3d]'
                 : 'text-white/30 fill-white/25'
             }`}
           />

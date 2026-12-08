@@ -160,3 +160,151 @@ export async function exportPosterVideoWithMusic(params: {
     }
   }
 }
+
+function validateFrameDataUrl(dataUrl: unknown): Buffer {
+  if (typeof dataUrl !== 'string') throw new Error('Frame Live Photo tidak valid.');
+  const prefix = dataUrl.startsWith('data:image/jpeg;base64,')
+    ? 'data:image/jpeg;base64,'
+    : dataUrl.startsWith('data:image/png;base64,')
+      ? 'data:image/png;base64,'
+      : '';
+  if (!prefix) throw new Error('Format frame Live Photo harus JPEG atau PNG.');
+  const buf = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+  if (buf.length < 16 || buf.length > 12 * 1024 * 1024) {
+    throw new Error('Ukuran frame Live Photo di luar batas.');
+  }
+  return buf;
+}
+
+/**
+ * Exports a genuine 30fps animated Live Photo Motion MP4 rendered from live 3D Depth Collage frames
+ * (cards gently floating behind the AI foreground cutout + twinkling specular corner glints + optional music clip).
+ */
+export async function exportLivePosterMotionMP4(params: {
+  frames: string[];
+  fps?: number;
+  trackId?: string;
+  trackTitle: string;
+  clipStartSeconds?: number;
+  offlineAudioPath?: string | null;
+}): Promise<{ saved: boolean; filePath?: string; error?: string }> {
+  let tmpDir = '';
+  try {
+    if (!Array.isArray(params.frames) || params.frames.length < 10 || params.frames.length > 240) {
+      return { saved: false, error: 'Jumlah frame animasi Live Photo tidak valid.' };
+    }
+    const fps = Math.max(15, Math.min(30, Math.round(Number(params.fps) || 24)));
+    const safeName =
+      String(params.trackTitle || 'Aurora_LivePhoto')
+        .replace(/[^A-Za-z0-9_-]+/g, '_')
+        .slice(0, 28) || 'Aurora_LivePhoto';
+
+    const saveRes = await dialog.showSaveDialog({
+      title: 'Simpan Live Photo Motion (MP4)',
+      defaultPath: `Aurora_Live_${safeName}.mp4`,
+      filters: [{ name: 'MP4 Live Motion Video', extensions: ['mp4'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return { saved: false };
+
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aurora-live-poster-'));
+    const isJpeg = params.frames[0].startsWith('data:image/jpeg;base64,');
+    const ext = isJpeg ? 'jpg' : 'png';
+    for (let i = 0; i < params.frames.length; i++) {
+      const buf = validateFrameDataUrl(params.frames[i]);
+      const frameFile = path.join(tmpDir, `frame_${String(i + 1).padStart(4, '0')}.${ext}`);
+      fs.writeFileSync(frameFile, buf);
+    }
+
+    const durSec = params.frames.length / fps;
+    let audioSource =
+      params.offlineAudioPath && fs.existsSync(params.offlineAudioPath)
+        ? params.offlineAudioPath
+        : '';
+
+    const trackId = String(params.trackId || '').trim();
+    if (!audioSource && /^[A-Za-z0-9_-]{6,20}$/.test(trackId)) {
+      try {
+        const stream = await resolveDownloadableMP4Stream(trackId, 'high');
+        const audioResp = await fetch(stream.url, { headers: { 'User-Agent': stream.userAgent } });
+        if (audioResp.ok) {
+          const tmpAudio = path.join(tmpDir, 'audio.m4a');
+          fs.writeFileSync(tmpAudio, Buffer.from(await audioResp.arrayBuffer()));
+          normalizeFragmentedMP4File(tmpAudio);
+          audioSource = tmpAudio;
+        }
+      } catch {
+        // Export silent Live Motion cleanly if audio fetch fails
+      }
+    }
+
+    const ffmpeg = findFfmpegPath();
+    const args: string[] = [
+      '-y',
+      '-framerate',
+      String(fps),
+      '-i',
+      path.join(tmpDir, `frame_%04d.${ext}`),
+    ];
+
+    if (audioSource) {
+      const start = Math.max(0, Math.min(3600, Number(params.clipStartSeconds) || 0));
+      const fadeOutStart = Math.max(0, durSec - 0.55);
+      args.push(
+        '-ss',
+        String(start),
+        '-t',
+        durSec.toFixed(2),
+        '-i',
+        audioSource,
+        '-vf',
+        'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+        '-af',
+        `afade=t=in:st=0:d=0.35,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=0.5`,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        saveRes.filePath
+      );
+    } else {
+      args.push(
+        '-vf',
+        'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-movflags',
+        '+faststart',
+        saveRes.filePath
+      );
+    }
+
+    await execFileAsync(ffmpeg, args, { timeout: 120_000 });
+    return { saved: true, filePath: saveRes.filePath };
+  } catch (err) {
+    return {
+      saved: false,
+      error: err instanceof Error ? err.message : 'Gagal mengekspor Live Photo Motion.',
+    };
+  } finally {
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+}

@@ -15,7 +15,10 @@ export function parseLRC(raw: string): LyricLine[] {
       const mins = parseInt(m[1], 10);
       const secs = parseInt(m[2], 10);
       const fracRaw = m[3] || '0';
-      const frac = fracRaw.length === 3 ? parseInt(fracRaw, 10) / 1000 : parseInt(fracRaw, 10) / Math.pow(10, fracRaw.length);
+      const frac =
+        fracRaw.length === 3
+          ? parseInt(fracRaw, 10) / 1000
+          : parseInt(fracRaw, 10) / Math.pow(10, fracRaw.length);
       entries.push({ time: mins * 60 + secs + frac, text: text || '•••' });
     }
   }
@@ -24,61 +27,47 @@ export function parseLRC(raw: string): LyricLine[] {
   return entries.map((e, idx) => ({ id: idx, timeSeconds: e.time, text: e.text }));
 }
 
+/**
+ * Strictly builds synced lyrics from genuine LRC timestamps only.
+ * NEVER fabricates fake linear timestamps for plain unsynced lyrics.
+ */
 export function buildTrackLyrics(
   payload: { syncedLrc?: string; plainLyrics?: string; lrcDurationSeconds?: number; source: string } | null,
   trackDurationSeconds = 0
 ): TrackLyrics | null {
-  if (!payload) return null;
-  if (payload.syncedLrc) {
-    const parsed = parseLRC(payload.syncedLrc);
-    if (parsed.length > 0) {
-      // Auto-scale timestamps for Slowed / Sped Up YouTube uploads whose duration differs significantly from original
-      const refDur = payload.lrcDurationSeconds || 0;
-      let finalLines = parsed;
-      if (refDur > 20 && trackDurationSeconds > 20) {
-        const ratio = trackDurationSeconds / refDur;
-        if (Math.abs(ratio - 1) >= 0.12 && ratio >= 0.55 && ratio <= 1.85) {
-          finalLines = parsed.map((line) => ({
-            ...line,
-            timeSeconds: line.timeSeconds !== null ? Number((line.timeSeconds * ratio).toFixed(2)) : null,
-          }));
-        }
-      }
-      return { lines: finalLines, isSynced: true, source: payload.source };
-    }
-  }
-  if (payload.plainLyrics) {
-    const rawLines = payload.plainLyrics
-      .split(/\r?\n/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-    if (rawLines.length > 0) {
-      // Synthesize smooth proportional timestamps so plain lyrics ALSO stay alive, scroll, and seek on click!
-      const effectiveDur = trackDurationSeconds > 15 ? trackDurationSeconds : Math.max(120, rawLines.length * 4.2);
-      const startOffset = Math.min(12, effectiveDur * 0.06);
-      const endOffset = Math.max(startOffset + 10, effectiveDur * 0.93);
-      const span = endOffset - startOffset;
-      const lines: LyricLine[] = rawLines.map((text, idx) => ({
-        id: idx,
-        timeSeconds: Number((startOffset + (idx / Math.max(1, rawLines.length)) * span).toFixed(2)),
-        text,
+  if (!payload || !payload.syncedLrc) return null;
+
+  const parsed = parseLRC(payload.syncedLrc);
+  if (parsed.length < 4) return null;
+
+  // Scale timestamps cleanly ONLY for confirmed slowed/sped-up versions within safe ratio bounds
+  const refDur = payload.lrcDurationSeconds || 0;
+  let finalLines = parsed;
+  if (refDur > 20 && trackDurationSeconds > 20) {
+    const ratio = trackDurationSeconds / refDur;
+    if (Math.abs(ratio - 1) >= 0.1 && ratio >= 0.62 && ratio <= 1.55) {
+      finalLines = parsed.map((line) => ({
+        ...line,
+        timeSeconds: line.timeSeconds !== null ? Number((line.timeSeconds * ratio).toFixed(2)) : null,
       }));
-      return {
-        lines,
-        isSynced: true,
-        source: `${payload.source} • Sinkron Otomatis`,
-      };
     }
   }
-  return null;
+
+  return {
+    lines: finalLines,
+    isSynced: true,
+    source: payload.source || 'LRCLIB Synced',
+  };
 }
 
 export function findActiveLyricIndex(lines: LyricLine[], currentTimeSeconds: number): number {
   let active = -1;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].timeSeconds;
-    if (t !== null && t <= currentTimeSeconds + 0.22) {
+    if (t !== null && t <= currentTimeSeconds + 0.18) {
       active = i;
+    } else if (t !== null && t > currentTimeSeconds + 0.18) {
+      break;
     }
   }
   return active;

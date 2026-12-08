@@ -4,6 +4,7 @@ import {
   AudioEffectTemplateId,
   AudioQuality,
   AudioToneFilterMode,
+  CloudSyncState,
   EQ_PRESETS,
   HomeShelf,
   ListenRoomState,
@@ -30,6 +31,13 @@ import {
   smartShuffleQueue,
 } from './smartQueueCurator';
 import { buildTrackLyrics } from './lrcParser';
+import {
+  buildCloudSyncPayload,
+  computeStreakFromDayKeys,
+  decodeCloudSyncBlob,
+  encodeCloudSyncBlob,
+  mergeCloudSyncState,
+} from './cloudSync';
 import {
   DEMO_COLLECTIONS,
   DEMO_HISTORY,
@@ -102,7 +110,11 @@ export interface AuroraPlayerSnapshot {
   history: PlayHistoryEntry[];
   statsById: Record<string, TrackPlayStat>;
   streakDays: number;
+  listenedToday: boolean;
   totalMinutesListened: number;
+  autoCloudSync: boolean;
+  cloudSyncState: CloudSyncState;
+  lastCloudSyncAt: number | null;
 
   listenRoom: ListenRoomState;
 }
@@ -111,6 +123,7 @@ interface StreakRecord {
   days: number;
   lastDateKey: string;
   totalSeconds: number;
+  activeDayKeys?: string[];
 }
 
 interface PersistedPrefs {
@@ -129,6 +142,7 @@ interface PersistedPrefs {
   sponsorBlockEnabled: boolean;
   shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
+  autoCloudSync: boolean;
 }
 
 interface PreloadedStreamEntry {
@@ -209,6 +223,10 @@ export class AuroraAudioEngine {
   private spatialLfoHandle: number | null = null;
   private spatialPhase = 0;
   private playbackClockHandle: number | null = null;
+  private lastClockEmitAt = 0;
+  private cloudSyncVaultPlaylistId: string | undefined = undefined;
+  private cloudPushDebounceHandle: number | null = null;
+  private cloudSyncInFlight = false;
 
   private listeners = new Set<(snap: AuroraPlayerSnapshot) => void>();
   private state: AuroraPlayerSnapshot;
@@ -258,12 +276,17 @@ export class AuroraAudioEngine {
       days: 1,
       lastDateKey: todayKey(),
       totalSeconds: 0,
+      activeDayKeys: [],
     });
+    if (!Array.isArray(this.streakCache.activeDayKeys)) {
+      this.streakCache.activeDayKeys = this.streakCache.lastDateKey ? [this.streakCache.lastDateKey] : [];
+    }
 
     const likedTracks = loadJson<Track[]>(STORAGE_KEYS.liked, []);
     const localPlaylists = loadJson<LocalPlaylist[]>(STORAGE_KEYS.playlists, []);
     const history = loadJson<PlayHistoryEntry[]>(STORAGE_KEYS.history, []);
     const statsById = loadJson<Record<string, TrackPlayStat>>(STORAGE_KEYS.stats, {});
+    const computedStreak = computeStreakFromDayKeys(this.streakCache.activeDayKeys, todayKey());
 
     this.state = {
       currentTrack: null,
@@ -314,8 +337,12 @@ export class AuroraAudioEngine {
       downloadingIds: [],
       history,
       statsById,
-      streakDays: Math.max(1, this.streakCache.days),
+      streakDays: computedStreak,
+      listenedToday: this.streakCache.activeDayKeys.includes(todayKey()),
       totalMinutesListened: Math.floor(this.streakCache.totalSeconds / 60),
+      autoCloudSync: prefs.autoCloudSync !== false,
+      cloudSyncState: 'idle',
+      lastCloudSyncAt: null,
 
       listenRoom: {
         isActive: false,
@@ -381,6 +408,7 @@ export class AuroraAudioEngine {
       sponsorBlockEnabled: this.state.sponsorBlockEnabled,
       shuffleMode: this.state.shuffleMode,
       repeatMode: this.state.repeatMode,
+      autoCloudSync: this.state.autoCloudSync,
     };
     saveJson(STORAGE_KEYS.prefs, p);
   }
@@ -536,18 +564,22 @@ export class AuroraAudioEngine {
 
   private startPlaybackClock(): void {
     if (this.playbackClockHandle !== null) return;
-    this.playbackClockHandle = window.setInterval(() => {
+    const tick = (ts: number) => {
+      this.playbackClockHandle = window.requestAnimationFrame(tick);
       if (this.state.isSeeking || !this.state.isPlaying || this.audio.paused) return;
+      if (ts - this.lastClockEmitAt < 30) return; // Smooth ~33fps React update synced to VSync for razor-sharp lyrics
       const ct = this.audio.currentTime || 0;
-      if (Math.abs(ct - this.state.currentTime) >= 0.04) {
+      if (Math.abs(ct - this.state.currentTime) >= 0.025) {
+        this.lastClockEmitAt = ts;
         this.emit({ currentTime: ct });
       }
-    }, 60);
+    };
+    this.playbackClockHandle = window.requestAnimationFrame(tick);
   }
 
   private stopPlaybackClock(): void {
     if (this.playbackClockHandle !== null) {
-      window.clearInterval(this.playbackClockHandle);
+      window.cancelAnimationFrame(this.playbackClockHandle);
       this.playbackClockHandle = null;
     }
   }
@@ -731,6 +763,10 @@ export class AuroraAudioEngine {
   public dispose(): void {
     this.cancelPendingCrossfade(false);
     this.stopPlaybackClock();
+    if (this.cloudPushDebounceHandle !== null) {
+      window.clearTimeout(this.cloudPushDebounceHandle);
+      this.cloudPushDebounceHandle = null;
+    }
     if (this.spatialLfoHandle !== null) {
       window.clearInterval(this.spatialLfoHandle);
       this.spatialLfoHandle = null;
@@ -822,8 +858,119 @@ export class AuroraAudioEngine {
         }
       }
       this.emit(patch);
+      if (this.state.session.isSignedIn && this.state.autoCloudSync) {
+        void this.syncCloudAccountNow();
+      }
     } catch {
       this.emit({ homeShelves: DEMO_HOME_SHELVES, isLoadingHome: false });
+    }
+  }
+
+  public setAutoCloudSync(enabled: boolean): void {
+    this.emit({ autoCloudSync: enabled });
+    this.persistPrefs();
+    if (enabled && this.state.session.isSignedIn) {
+      void this.syncCloudAccountNow();
+    }
+  }
+
+  private scheduleCloudSyncPush(): void {
+    if (!this.state.session.isSignedIn || !this.state.autoCloudSync || !window.auroraAPI?.cloud) {
+      return;
+    }
+    if (this.cloudPushDebounceHandle !== null) {
+      window.clearTimeout(this.cloudPushDebounceHandle);
+    }
+    this.cloudPushDebounceHandle = window.setTimeout(() => {
+      this.cloudPushDebounceHandle = null;
+      void this.syncCloudAccountNow();
+    }, 10_000);
+  }
+
+  /**
+   * 3-Device 1-Account Sync (`Aurora Sync Vault`):
+   * Pulls private YouTube Music vault, conflict-free merges streak days, total minutes,
+   * top track play stats, and local playlists, then pushes the merged snapshot back.
+   */
+  public async syncCloudAccountNow(): Promise<void> {
+    const api = window.auroraAPI;
+    if (!api?.cloud || !this.state.session.isSignedIn || this.cloudSyncInFlight) return;
+
+    this.cloudSyncInFlight = true;
+    this.emit({ cloudSyncState: 'syncing' });
+    try {
+      const vault = await api.cloud.pullVault();
+      if (vault.playlistId) {
+        this.cloudSyncVaultPlaylistId = vault.playlistId;
+      }
+
+      let activeDayKeys = Array.isArray(this.streakCache.activeDayKeys)
+        ? [...this.streakCache.activeDayKeys]
+        : [];
+      let totalSeconds = this.streakCache.totalSeconds;
+      let statsById = this.state.statsById;
+      let localPlaylists = this.state.localPlaylists;
+
+      if (vault.rawBlob) {
+        const remote = decodeCloudSyncBlob(vault.rawBlob);
+        if (remote) {
+          const merged = mergeCloudSyncState(
+            {
+              activeDayKeys,
+              totalSeconds,
+              statsById,
+              localPlaylists,
+            },
+            remote
+          );
+          activeDayKeys = merged.activeDayKeys;
+          totalSeconds = merged.totalSeconds;
+          statsById = merged.statsById;
+          localPlaylists = merged.localPlaylists;
+
+          const nextStreak = computeStreakFromDayKeys(activeDayKeys, todayKey());
+          const latestKey = activeDayKeys[activeDayKeys.length - 1] || this.streakCache.lastDateKey;
+          this.streakCache = {
+            days: nextStreak,
+            lastDateKey: latestKey,
+            totalSeconds,
+            activeDayKeys,
+          };
+          saveJson(STORAGE_KEYS.streak, this.streakCache);
+          saveJson(STORAGE_KEYS.stats, statsById);
+          saveJson(STORAGE_KEYS.playlists, localPlaylists);
+
+          this.emit({
+            streakDays: nextStreak,
+            listenedToday: activeDayKeys.includes(todayKey()),
+            totalMinutesListened: Math.floor(totalSeconds / 60),
+            statsById,
+            localPlaylists,
+          });
+        }
+      }
+
+      const payload = buildCloudSyncPayload({
+        activeDayKeys,
+        totalSeconds,
+        statsById,
+        localPlaylists,
+      });
+      const encoded = encodeCloudSyncBlob(payload);
+      const pushRes = await api.cloud.pushVault(encoded, this.cloudSyncVaultPlaylistId);
+      if (pushRes.ok && pushRes.playlistId) {
+        this.cloudSyncVaultPlaylistId = pushRes.playlistId;
+      } else if (!pushRes.ok) {
+        this.cloudSyncVaultPlaylistId = undefined;
+      }
+      this.emit({
+        cloudSyncState: pushRes.ok ? 'synced' : 'error',
+        lastCloudSyncAt: pushRes.ok ? Date.now() : this.state.lastCloudSyncAt,
+      });
+    } catch {
+      this.emit({ cloudSyncState: 'error' });
+    } finally {
+      this.cloudSyncInFlight = false;
     }
   }
 
@@ -840,12 +987,19 @@ export class AuroraAudioEngine {
   public async signOutYouTubeMusic(): Promise<void> {
     const api = window.auroraAPI;
     if (!api) return;
+    if (this.cloudPushDebounceHandle !== null) {
+      window.clearTimeout(this.cloudPushDebounceHandle);
+      this.cloudPushDebounceHandle = null;
+    }
     const session = await api.auth.signOut();
+    this.cloudSyncVaultPlaylistId = undefined;
     this.emit({
       session,
       ytHistory: [],
       ytPlaylists: [],
       ytAlbums: [],
+      cloudSyncState: 'idle',
+      lastCloudSyncAt: null,
     });
     await this.refreshHomeAndAccount();
   }
@@ -1633,6 +1787,7 @@ export class AuroraAudioEngine {
     const next = [playlist, ...this.state.localPlaylists];
     saveJson(STORAGE_KEYS.playlists, next);
     this.emit({ localPlaylists: next });
+    this.scheduleCloudSyncPush();
     return playlist;
   }
 
@@ -1644,12 +1799,14 @@ export class AuroraAudioEngine {
     });
     saveJson(STORAGE_KEYS.playlists, next);
     this.emit({ localPlaylists: next });
+    this.scheduleCloudSyncPush();
   }
 
   public deleteLocalPlaylist(playlistId: string): void {
     const next = this.state.localPlaylists.filter((pl) => pl.id !== playlistId);
     saveJson(STORAGE_KEYS.playlists, next);
     this.emit({ localPlaylists: next });
+    this.scheduleCloudSyncPush();
   }
 
   public async downloadOffline(track: Track): Promise<void> {
@@ -1755,18 +1912,21 @@ export class AuroraAudioEngine {
     };
     saveJson(STORAGE_KEYS.stats, nextStats);
     this.emit({ history: nextHistory, statsById: nextStats });
+    this.scheduleCloudSyncPush();
   }
 
   private accumulateListening(track: Track, deltaSec: number): void {
     const today = todayKey();
-    let days = this.streakCache.days;
-    if (this.streakCache.lastDateKey !== today) {
-      days = this.streakCache.lastDateKey === yesterdayKey() ? this.streakCache.days + 1 : 1;
-    }
+    const prevDays = Array.isArray(this.streakCache.activeDayKeys) ? this.streakCache.activeDayKeys : [];
+    const activeDayKeys = prevDays.includes(today) ? prevDays : [...prevDays, today].slice(-180);
+    const computedDays = computeStreakFromDayKeys(activeDayKeys, today);
+    const days = Math.max(computedDays, this.streakCache.lastDateKey === yesterdayKey() ? this.streakCache.days + 1 : 1);
+
     this.streakCache = {
       days,
       lastDateKey: today,
       totalSeconds: this.streakCache.totalSeconds + deltaSec,
+      activeDayKeys,
     };
 
     const prev = this.state.statsById[track.id];
@@ -1787,6 +1947,7 @@ export class AuroraAudioEngine {
     const totalMinutes = Math.floor(this.streakCache.totalSeconds / 60);
     if (totalMinutes !== this.state.totalMinutesListened || days !== this.state.streakDays) {
       this.emit({ streakDays: days, totalMinutesListened: totalMinutes, statsById: nextStats });
+      this.scheduleCloudSyncPush();
     } else if (prev) {
       this.state = { ...this.state, statsById: nextStats };
     }

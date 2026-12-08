@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
   Pause,
@@ -105,7 +105,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   onToggleMute,
   onOpenFullPlayer,
 }) => {
-  const prefersReduced = useReducedMotion();
   const [isDraggingBar, setIsDraggingBar] = useState(false);
   const [isHoveringBar, setIsHoveringBar] = useState(false);
   const isDraggingRef = useRef(false);
@@ -183,7 +182,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
         ? 'Acak Aktif'
         : 'Urut';
   const scrubberActive = isDraggingBar || isHoveringBar;
-  const animateLive = isPlaying && !prefersReduced;
 
   return (
     <footer className="h-[82px] shrink-0 border-t border-white/[0.08] bg-[#0a0b10]/[0.94] backdrop-blur-2xl px-4 flex items-center z-40">
@@ -305,27 +303,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               <SkipBack className="w-[18px] h-[18px] fill-current" />
             </TactileBounceButton>
 
-            {/* Play/Pause with subtle halo bloom + smooth icon morph */}
+            {/* Clean matte Play/Pause (ZERO alay white halo blur!) */}
             <div className="relative flex items-center justify-center">
-              <motion.div
-                aria-hidden="true"
-                animate={
-                  animateLive
-                    ? { opacity: [0.16, 0.28, 0.16], scale: [0.95, 1.12, 0.95] }
-                    : { opacity: isPlaying ? 0.22 : 0, scale: isPlaying ? 1 : 0.85 }
-                }
-                transition={
-                  animateLive
-                    ? { duration: 2.6, repeat: Infinity, ease: 'easeInOut' }
-                    : { duration: 0.28 }
-                }
-                className="pointer-events-none absolute w-11 h-11 rounded-full bg-white blur-[12px]"
-              />
               <TactileBounceButton
                 pressedScale={0.86}
-                hoverScale={1.08}
+                hoverScale={1.06}
                 onClick={onTogglePlay}
-                className="relative z-10 w-9 h-9 rounded-full bg-white text-black shadow-[0_4px_14px_rgba(255,255,255,0.22)] flex items-center justify-center"
+                className="relative z-10 w-9 h-9 rounded-full bg-white text-black shadow-[0_4px_14px_rgba(0,0,0,0.42)] flex items-center justify-center"
                 title={isPlaying ? 'Jeda (Spasi)' : 'Putar (Spasi)'}
                 aria-label={isPlaying ? 'Jeda' : 'Putar'}
               >
@@ -455,29 +439,25 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 )}
               </AnimatePresence>
               <motion.div
-                animate={{ scaleY: isDraggingBar ? 1 : isHoveringBar ? 0.84 : 0.56 }}
+                animate={{ scaleY: isDraggingBar ? 1 : isHoveringBar ? 0.82 : 0.54 }}
                 transition={AURORA_SPRINGS.scrubber}
-                className="w-full h-[7px] rounded-full bg-white/[0.18] overflow-hidden origin-center will-change-transform"
+                className="w-full h-[6px] rounded-full bg-white/[0.18] overflow-hidden origin-center will-change-transform"
               >
                 <div
                   style={{ width: `${progressPct}%` }}
-                  className={`h-full rounded-full ${
-                    isPlaying
-                      ? 'aurora-scrubber-fill-live shadow-[0_0_12px_rgba(107,220,255,0.55)]'
-                      : 'bg-gradient-to-r from-white to-[#6bdcff]'
-                  }`}
+                  className="h-full rounded-full bg-white"
                 />
               </motion.div>
               <motion.div
                 initial={false}
                 animate={{
                   x: '-50%',
-                  scale: isDraggingBar ? 1.15 : scrubberActive ? 1 : 0,
+                  scale: isDraggingBar ? 1.12 : scrubberActive ? 1 : 0,
                   opacity: scrubberActive ? 1 : 0,
                 }}
                 transition={AURORA_SPRINGS.scrubber}
                 style={{ left: `${progressPct}%` }}
-                className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-[0_0_12px_rgba(107,220,255,0.85)] pointer-events-none"
+                className="absolute w-3 h-3 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.55)] pointer-events-none"
               />
             </div>
 

@@ -52,16 +52,20 @@ export class OfflineStorageService {
   }
 
   async download(track: any, quality: 'high' | 'balanced' | 'dataSaver' = 'high'): Promise<OfflineIndexEntry> {
-    const existing = this.records.find((r) => r.id === track.id);
+    const rawId = typeof track?.id === 'string' ? track.id.trim() : '';
+    const safeId = rawId.replace(/[^A-Za-z0-9_-]/g, '');
+    if (safeId.length < 6 || safeId.length > 32) {
+      throw new Error('ID lagu tidak valid untuk unduhan offline.');
+    }
+    const existing = this.records.find((r) => r.id === rawId);
     if (existing && fs.existsSync(existing.localPath)) return existing;
 
-    const stream = await resolveDownloadableMP4Stream(track.id, quality);
+    const stream = await resolveDownloadableMP4Stream(rawId, quality);
     const res = await fetch(stream.url, {
       headers: { 'User-Agent': stream.userAgent },
     });
     if (!res.ok) throw new Error(`Unduhan gagal (HTTP ${res.status})`);
 
-    const safeId = track.id.replace(/[^A-Za-z0-9_-]/g, '');
     const dest = path.join(this.dir, `${safeId}.m4a`);
     const buf = Buffer.from(await res.arrayBuffer());
     fs.writeFileSync(dest, buf);

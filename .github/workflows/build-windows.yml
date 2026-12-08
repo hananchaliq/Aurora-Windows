@@ -1,4 +1,4 @@
-name: Build Aurora-Windows v1.1.0
+name: Build Aurora-Windows v1.2.0
 
 on:
   push:
@@ -37,5 +37,5 @@ jobs:
       - name: Upload Aurora-Windows Portable EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Windows-v1.1.0-Portable
+          name: Aurora-Windows-v1.2.0-Portable
           path: release/Aurora-Windows-*-Portable.exe

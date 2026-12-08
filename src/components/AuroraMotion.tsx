@@ -138,7 +138,7 @@ export const LiveAudioVisualizerBars: React.FC<{
   className?: string;
 }> = ({
   isPlaying,
-  tint = '#6bdcff',
+  tint = '#4CC9F0',
   barWidth = 2.6,
   maxHeight = 14,
   className = '',
@@ -331,7 +331,7 @@ export const AuroraSpringSwitch: React.FC<{
     transition={AURORA_SPRINGS.tactileGlass}
     onClick={() => onChange(!checked)}
     className={`w-12 h-7 rounded-full p-0.5 flex items-center shrink-0 transition-colors duration-200 ${
-      checked ? 'bg-[#6bdcff] justify-end' : 'bg-white/20 justify-start'
+      checked ? 'bg-[#4CC9F0] justify-end' : 'bg-white/20 justify-start'
     }`}
   >
     <motion.span

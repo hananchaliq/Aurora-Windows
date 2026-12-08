@@ -145,17 +145,22 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   const [joinHost, setJoinHost] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [userScrollPaused, setUserScrollPaused] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const scrollResumeTimerRef = useRef<number | null>(null);
+  const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setTranspose(0);
     setCapo(0);
+    setUserScrollPaused(false);
   }, [currentTrack?.id]);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (scrollResumeTimerRef.current !== null) window.clearTimeout(scrollResumeTimerRef.current);
     };
   }, []);
 
@@ -164,14 +169,32 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
     return findActiveLyricIndex(lyrics.lines, currentTime);
   }, [lyrics, currentTime]);
 
+  const scrollToActiveLyric = (instant = false) => {
+    const container = lyricsContainerRef.current;
+    const el = activeLyricRef.current;
+    if (!container || !el) return;
+    const targetTop = Math.max(0, el.offsetTop - container.clientHeight * 0.36);
+    container.scrollTo({
+      top: targetTop,
+      behavior: instant || prefersReduced ? 'auto' : 'smooth',
+    });
+  };
+
   useEffect(() => {
-    if (activeTab === 'lyrics' && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({
-        behavior: prefersReduced ? 'auto' : 'smooth',
-        block: 'center',
-      });
-    }
-  }, [activeLyricIdx, activeTab, prefersReduced]);
+    if (activeTab !== 'lyrics' || activeLyricIdx < 0 || userScrollPaused) return;
+    const raf = window.requestAnimationFrame(() => scrollToActiveLyric(false));
+    const postEnterTimer = window.setTimeout(() => scrollToActiveLyric(true), 240);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(postEnterTimer);
+    };
+  }, [activeLyricIdx, activeTab, currentTrack?.id, userScrollPaused, prefersReduced]);
+
+  const handleUserManualScroll = () => {
+    setUserScrollPaused(true);
+    if (scrollResumeTimerRef.current !== null) window.clearTimeout(scrollResumeTimerRef.current);
+    scrollResumeTimerRef.current = window.setTimeout(() => setUserScrollPaused(false), 3500);
+  };
 
   const chordSheet = useMemo(() => {
     if (!currentTrack) return null;
@@ -291,68 +314,92 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                 </div>
               </div>
 
-              <div
-                className="aurora-no-scrollbar flex-1 overflow-y-auto px-4 py-7 space-y-3.5"
-                style={{
-                  maskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
-                  WebkitMaskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
-                }}
-              >
-                {isLoadingLyrics ? (
-                  <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
-                ) : !lyrics || lyrics.lines.length === 0 ? (
-                  <div className="text-[13px] text-white/45 py-10 text-center">
-                    Lirik belum tersedia untuk lagu ini.
-                  </div>
-                ) : (
-                  lyrics.lines.map((line, idx) => {
-                    const isActive = idx === activeLyricIdx;
-                    const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
-                    const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 3;
-                    const translated = translatedLines?.[idx];
-                    const fallbackDur = currentTrack?.durationSeconds || 210;
-                    const startTime =
-                      line.timeSeconds ??
-                      fallbackDur * 0.06 + (idx / Math.max(1, lyrics.lines.length)) * (fallbackDur * 0.87);
-                    const nextTime = lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
-                    return (
-                      <motion.button
-                        key={line.id}
-                        ref={isActive ? activeLyricRef : undefined}
-                        type="button"
-                        onClick={() => onSeekTo(startTime)}
-                        animate={{
-                          scale: isActive ? 1.0 : 0.96,
-                          opacity: isActive ? 1 : isPast ? 0.36 : isDistant ? 0.48 : 0.64,
-                        }}
-                        whileHover={{ opacity: 1, scale: isActive ? 1.0 : 0.985 }}
-                        whileTap={{ scale: 0.965 }}
-                        transition={AURORA_SPRINGS.lyric}
-                        style={{ transformOrigin: 'left center' }}
-                        className={`group block w-full text-left px-1 py-1 rounded-[10px] transition-[filter] duration-300 ${
-                          !isActive && isDistant ? 'blur-[0.55px] hover:blur-0' : ''
-                        }`}
-                      >
-                        <KaraokeLineText
-                          text={line.text}
-                          lineStart={startTime}
-                          lineEnd={nextTime}
-                          currentTime={currentTime}
-                          isActive={isActive}
-                          isPast={isPast}
-                          size="md"
-                        />
-                        {translateLang !== 'off' && (
-                          <p className="mt-1 text-[12px] text-[#6bdcff]">
-                            {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
-                          </p>
-                        )}
-                      </motion.button>
-                    );
-                  })
-                )}
+              <div className="relative flex-1 min-h-0 flex flex-col">
+                <div
+                  ref={lyricsContainerRef}
+                  onWheel={handleUserManualScroll}
+                  onTouchStart={handleUserManualScroll}
+                  className="aurora-no-scrollbar relative flex-1 overflow-y-auto px-4 py-10 space-y-3.5"
+                  style={{
+                    maskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+                  }}
+                >
+                  {isLoadingLyrics ? (
+                    <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
+                  ) : !lyrics || lyrics.lines.length === 0 ? (
+                    <div className="text-[13px] text-white/45 py-10 text-center leading-relaxed px-3">
+                      Lirik sinkron tidak tersedia untuk lagu ini.
+                    </div>
+                  ) : (
+                    lyrics.lines.map((line, idx) => {
+                      const isActive = idx === activeLyricIdx;
+                      const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                      const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 3;
+                      const translated = translatedLines?.[idx];
+                      const startTime = line.timeSeconds ?? 0;
+                      const nextTime = lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
+                      return (
+                        <motion.button
+                          key={line.id}
+                          ref={isActive ? activeLyricRef : undefined}
+                          type="button"
+                          onClick={() => {
+                            setUserScrollPaused(false);
+                            onSeekTo(startTime);
+                          }}
+                          animate={{
+                            scale: isActive ? 1.0 : 0.96,
+                            opacity: isActive ? 1 : isPast ? 0.34 : isDistant ? 0.45 : 0.62,
+                          }}
+                          whileHover={{ opacity: 1, scale: isActive ? 1.0 : 0.985 }}
+                          whileTap={{ scale: 0.965 }}
+                          transition={AURORA_SPRINGS.lyric}
+                          style={{ transformOrigin: 'left center' }}
+                          className={`group block w-full text-left px-1 py-1 rounded-[10px] transition-[filter] duration-300 ${
+                            !isActive && isDistant ? 'blur-[0.55px] hover:blur-0' : ''
+                          }`}
+                        >
+                          <KaraokeLineText
+                            text={line.text}
+                            lineStart={startTime}
+                            lineEnd={nextTime}
+                            currentTime={currentTime}
+                            isActive={isActive}
+                            isPast={isPast}
+                            size="md"
+                          />
+                          {translateLang !== 'off' && (
+                            <p className="mt-1 text-[12px] text-[#4CC9F0]">
+                              {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
+                            </p>
+                          )}
+                        </motion.button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <AnimatePresence>
+                  {userScrollPaused && lyrics && activeLyricIdx >= 0 && (
+                    <motion.button
+                      type="button"
+                      initial={{ opacity: 0, y: 10, scale: 0.92 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 10, scale: 0.92 }}
+                      transition={AURORA_SPRINGS.tactileGlass}
+                      onClick={() => {
+                        setUserScrollPaused(false);
+                        scrollToActiveLyric(false);
+                      }}
+                      className="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-white text-black text-[11.5px] font-bold shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+                    >
+                      Ikuti lirik
+                    </motion.button>
+                  )}
+                </AnimatePresence>
               </div>
             </motion.div>
           )}

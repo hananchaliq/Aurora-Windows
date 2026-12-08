@@ -11,7 +11,7 @@ interface KaraokeLineTextProps {
 }
 
 /**
- * Exact 1:1 Aurora iOS word-by-word karaoke renderer (SyncedLyricsView.swift)
+ * Apple Music / Spotify-grade matte word-by-word karaoke renderer (ZERO alay neon glow!)
  */
 export const KaraokeLineText: React.FC<KaraokeLineTextProps> = ({
   text,
@@ -25,17 +25,17 @@ export const KaraokeLineText: React.FC<KaraokeLineTextProps> = ({
   const fontClass =
     size === 'lg'
       ? isActive
-        ? 'text-[25px] leading-[1.32] font-extrabold tracking-tight'
-        : 'text-[20px] leading-[1.36] font-bold tracking-tight'
+        ? 'font-display text-[26px] leading-[1.28] font-bold tracking-[-0.025em]'
+        : 'font-display text-[21px] leading-[1.34] font-semibold tracking-[-0.018em]'
       : isActive
-        ? 'text-[16.5px] leading-[1.35] font-extrabold tracking-tight'
-        : 'text-[14.5px] leading-[1.4] font-semibold';
+        ? 'font-display text-[17px] leading-[1.32] font-bold tracking-[-0.02em]'
+        : 'font-display text-[14.5px] leading-[1.4] font-semibold tracking-[-0.01em]';
 
   if (!isActive) {
     return (
       <span
-        className={`block transition-all duration-300 ${fontClass} ${
-          isPast ? 'text-white/30' : 'text-white/50 group-hover:text-white/80'
+        className={`block transition-colors duration-200 ${fontClass} ${
+          isPast ? 'text-white/[0.28]' : 'text-white/[0.46] group-hover:text-white/80'
         }`}
       >
         {text}
@@ -45,16 +45,10 @@ export const KaraokeLineText: React.FC<KaraokeLineTextProps> = ({
 
   const words = text.split(' ');
   if (words.length <= 1) {
-    return (
-      <span
-        className={`block ${fontClass} text-white drop-shadow-[0_0_16px_rgba(107,220,255,0.28)]`}
-      >
-        {text}
-      </span>
-    );
+    return <span className={`block ${fontClass} text-white`}>{text}</span>;
   }
 
-  const span = Math.max(0.9, Math.min(8.5, lineEnd - lineStart));
+  const span = Math.max(0.85, Math.min(8.5, lineEnd - lineStart));
   const elapsed = Math.max(0, currentTime + 0.14 - lineStart);
   const progress = Math.max(0, Math.min(1, elapsed / span));
   const totalChars = Math.max(
@@ -70,15 +64,15 @@ export const KaraokeLineText: React.FC<KaraokeLineTextProps> = ({
         offset += word.length + 1;
         const midFrac = (offset - word.length * 0.45) / totalChars;
 
-        let colorClass = 'text-white/[0.42]';
+        let colorClass = 'text-white/[0.38]';
         if (progress >= midFrac) {
-          colorClass = 'text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.28)]';
+          colorClass = 'text-white';
         } else if (progress >= startFrac) {
-          colorClass = 'text-[#6bdcff] drop-shadow-[0_0_14px_rgba(107,220,255,0.55)]';
+          colorClass = 'text-white/[0.86]';
         }
 
         return (
-          <span key={idx} className={`transition-colors duration-150 ${colorClass}`}>
+          <span key={idx} className={`transition-colors duration-100 ${colorClass}`}>
             {word}
             {idx < words.length - 1 ? ' ' : ''}
           </span>

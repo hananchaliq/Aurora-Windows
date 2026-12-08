@@ -4,16 +4,20 @@
 
 :root {
   color-scheme: dark;
-  --aurora-bg: #050508;
-  --aurora-sidebar: #09090d;
-  --aurora-card: #18191e;
-  --aurora-card-elevated: #212229;
+  --aurora-bg: #08090c;
+  --aurora-sidebar: #0c0d12;
+  --aurora-card: #15161c;
+  --aurora-card-elevated: #1e2028;
   --aurora-bar: #0c0d12;
   --aurora-hairline: rgba(255, 255, 255, 0.08);
-  --aurora-sky: #6bdcff;
-  --aurora-rose: #ff578a;
-  --aurora-mint: #47ebad;
+  /* Restrained matte accents derived strictly from official Aurora icon.png */
+  --aurora-sky: #4cc9f0;
+  --aurora-mint: #4be3ac;
+  --aurora-indigo: #7b6ef6;
+  --aurora-rose: #fa2d55;
   --aurora-flame: #ff7038;
+  --font-display: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
 }
 
 * {
@@ -30,9 +34,19 @@ body,
   overflow: hidden;
   background-color: var(--aurora-bg);
   color: #ffffff;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   user-select: none;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.024em;
 }
 
 .font-mono-num {
@@ -46,35 +60,34 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* Living Spring Tactile Press (matching Aurora iOS spring curve) */
+/* Living Spring Tactile Press (matching Apple Music / Aurora iOS spring curve) */
 .aurora-press {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms ease,
     border-color 180ms ease,
     color 180ms ease,
-    opacity 180ms ease,
-    box-shadow 220ms ease;
+    opacity 180ms ease;
 }
 .aurora-press:active {
   transform: scale(0.955);
 }
 
-/* Clean Aurora iOS card surface */
+/* Clean matte elevated surface (zero neon glow) */
 .ios-card {
   background-color: var(--aurora-card);
   border: 1px solid var(--aurora-hairline);
 }
 
-/* Living Blurred Album Backdrop Animation */
+/* Subtle Ambient Artwork Drift */
 @keyframes aurora-ambient-drift {
   0% {
     transform: scale(1.18) translate3d(0%, 0%, 0) rotate(0deg);
   }
   33% {
-    transform: scale(1.26) translate3d(2.5%, -2%, 0) rotate(1.2deg);
+    transform: scale(1.25) translate3d(2.2%, -1.8%, 0) rotate(1deg);
   }
   66% {
-    transform: scale(1.22) translate3d(-2%, 2.5%, 0) rotate(-1.1deg);
+    transform: scale(1.21) translate3d(-1.8%, 2.2%, 0) rotate(-0.9deg);
   }
   100% {
     transform: scale(1.18) translate3d(0%, 0%, 0) rotate(0deg);
@@ -89,22 +102,6 @@ body,
 .aurora-ambient-paused {
   transform: scale(1.14);
   transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Living Scrubber Luminous Shimmer */
-@keyframes aurora-shimmer-flow {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 200% 50%;
-  }
-}
-
-.aurora-scrubber-fill-live {
-  background: linear-gradient(90deg, #ffffff 0%, #c8f3ff 35%, #6bdcff 65%, #ffffff 100%);
-  background-size: 200% 100%;
-  animation: aurora-shimmer-flow 2.8s linear infinite;
 }
 
 /* Live Bouncing Equalizer Bars */
@@ -128,74 +125,6 @@ body,
 .aurora-eq-2 { animation: aurora-eq-bar-2 0.54s ease-in-out infinite; }
 .aurora-eq-3 { animation: aurora-eq-bar-3 0.76s ease-in-out infinite; }
 
-/* Heart Double-Tap Burst Animation */
-@keyframes aurora-heart-burst {
-  0% {
-    opacity: 0;
-    transform: scale(0.45) translateY(8px);
-  }
-  28% {
-    opacity: 1;
-    transform: scale(1.18) translateY(-4px);
-  }
-  65% {
-    opacity: 0.95;
-    transform: scale(1.0) translateY(-10px);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.38) translateY(-28px);
-  }
-}
-
-.aurora-heart-burst {
-  animation: aurora-heart-burst 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-/* Spring Entrance Animations (iOS Motion Parity — 100% opaque slide so underlying view never ghosts through) */
-@keyframes aurora-modal-enter {
-  0% {
-    transform: translateY(40px);
-  }
-  100% {
-    transform: translateY(0);
-  }
-}
-
-@keyframes aurora-panel-slide {
-  0% {
-    opacity: 0;
-    transform: translateX(26px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes aurora-view-fade {
-  0% {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.aurora-modal-enter {
-  animation: aurora-modal-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.aurora-panel-slide {
-  animation: aurora-panel-slide 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.aurora-view-enter {
-  animation: aurora-view-fade 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
 /* Custom minimal dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -209,10 +138,10 @@ body,
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.24);
 }
 
-/* Hide scrollbars cleanly for iOS-style floating karaoke lyrics */
+/* Hide scrollbars cleanly for Apple Music floating lyrics */
 .aurora-no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -221,7 +150,7 @@ body,
   display: none;
 }
 
-/* Minimal Apple-style range slider */
+/* Matte Apple-style range slider (zero neon glow) */
 input[type='range'].aurora-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -234,24 +163,20 @@ input[type='range'].aurora-slider {
 input[type='range'].aurora-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   border-radius: 9999px;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .aurora-press,
   .aurora-ambient-living,
-  .aurora-scrubber-fill-live,
   .aurora-eq-1,
   .aurora-eq-2,
-  .aurora-eq-3,
-  .aurora-modal-enter,
-  .aurora-panel-slide,
-  .aurora-view-enter {
+  .aurora-eq-3 {
     animation: none !important;
     transition: none !important;
   }

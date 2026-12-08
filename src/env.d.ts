@@ -29,11 +29,21 @@ export interface AuroraBridgeAPI {
     maximize: () => Promise<void>;
     close: () => Promise<void>;
     isMaximized: () => Promise<boolean>;
+    isFocused: () => Promise<boolean>;
+    onFocusChanged: (cb: (focused: boolean) => void) => () => void;
+    onMaximizeChanged: (cb: (maximized: boolean) => void) => () => void;
   };
   auth: {
     getSummary: () => Promise<YTMusicSessionSummary>;
     signIn: () => Promise<YTMusicSessionSummary>;
     signOut: () => Promise<YTMusicSessionSummary>;
+  };
+  cloud: {
+    pullVault: () => Promise<{ playlistId?: string; rawBlob?: string }>;
+    pushVault: (
+      encodedBlob: string,
+      knownPlaylistId?: string
+    ) => Promise<{ ok: boolean; playlistId?: string }>;
   };
   yt: {
     getHome: () => Promise<HomeShelf[]>;
@@ -90,6 +100,13 @@ export interface AuroraBridgeAPI {
       clipStartSeconds: number;
       clipDurationSeconds: number;
       aspect?: PosterAspectId;
+    }) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
+    exportLiveMotionMP4: (params: {
+      frames: string[];
+      fps?: number;
+      trackId?: string;
+      trackTitle: string;
+      clipStartSeconds?: number;
     }) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
   };
   onMediaKey: (cb: (action: string) => void) => () => void;

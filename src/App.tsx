@@ -27,14 +27,42 @@ import { SpotifyImportModal } from './views/SpotifyImportModal';
 import { DEMO_TRACKS } from './core/demoFallback';
 import { AURORA_SPRINGS } from './components/AuroraMotion';
 
+const INITIAL_VIEW_SET = new Set<AppView>([
+  'beranda',
+  'cari',
+  'pustaka',
+  'kamu',
+  'riwayat',
+  'statistik',
+  'poster',
+  'audiofx',
+  'settings',
+]);
+
+function readInitialUrlParams() {
+  const params = new URLSearchParams(window.location.search);
+  const v = params.get('view');
+  const tab = params.get('tab');
+  const initialView: AppView = v && INITIAL_VIEW_SET.has(v as AppView) ? (v as AppView) : 'beranda';
+  const initialTab: FullPlayerCenterMode =
+    tab === 'cover' || tab === 'lyrics' || tab === 'chords' || tab === 'queue' ? tab : 'cover';
+  return {
+    initialView,
+    initialFullPlayer: v === 'player',
+    initialRightPanel: v === 'lyrics',
+    initialTab,
+  };
+}
+
 export const App: React.FC = () => {
+  const initialParams = useMemo(() => readInitialUrlParams(), []);
   const [snap, setSnap] = useState<AuroraPlayerSnapshot>(() => auroraEngine.getSnapshot());
-  const [activeView, setActiveView] = useState<AppView>('beranda');
+  const [activeView, setActiveView] = useState<AppView>(initialParams.initialView);
   // Closed by default so Beranda / Cari / Pustaka / Kamu breathe cleanly without an empty black panel!
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(initialParams.initialRightPanel);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('lyrics');
-  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
-  const [fullPlayerInitialTab, setFullPlayerInitialTab] = useState<FullPlayerCenterMode>('cover');
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(initialParams.initialFullPlayer);
+  const [fullPlayerInitialTab, setFullPlayerInitialTab] = useState<FullPlayerCenterMode>(initialParams.initialTab);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocalPlaylistId, setSelectedLocalPlaylistId] = useState<string | null>(null);
@@ -71,34 +99,7 @@ export const App: React.FC = () => {
     shuffleToastTimerRef.current = window.setTimeout(() => setShuffleToast(null), 2200);
   }, []);
 
-  // Support query route preview triggers (?view=beranda|cari|pustaka|kamu|player|lyrics|poster|audiofx|settings&tab=cover|lyrics|chords)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const v = params.get('view');
-    const tab = params.get('tab');
-    if (tab === 'cover' || tab === 'lyrics' || tab === 'chords') {
-      setFullPlayerInitialTab(tab);
-    }
-    if (!v) return;
-    if (v === 'player') {
-      setFullPlayerOpen(true);
-    } else if (v === 'lyrics') {
-      setRightPanelOpen(true);
-      setRightPanelTab('lyrics');
-    } else if (
-      v === 'beranda' ||
-      v === 'cari' ||
-      v === 'pustaka' ||
-      v === 'kamu' ||
-      v === 'riwayat' ||
-      v === 'statistik' ||
-      v === 'poster' ||
-      v === 'audiofx' ||
-      v === 'settings'
-    ) {
-      setActiveView(v);
-    }
-  }, []);
+  // Initial query params are read synchronously via readInitialUrlParams() above.
 
   const handleOpenPanelTab = useCallback(
     (tab: RightPanelTab) => {
@@ -301,7 +302,7 @@ export const App: React.FC = () => {
                       shelves={snap.homeShelves}
                       isLoading={snap.isLoadingHome}
                       streakDays={snap.streakDays}
-                      listenedToday={snap.totalMinutesListened > 0 || snap.history.length > 0}
+                      listenedToday={snap.listenedToday}
                       recentlyPlayed={recentlyPlayed}
                       currentTrack={snap.currentTrack}
                       isPlaying={snap.isPlaying}
@@ -388,9 +389,12 @@ export const App: React.FC = () => {
                       mode={activeView === 'kamu' ? 'hub' : activeView}
                       session={snap.session}
                       streakDays={snap.streakDays}
-                      listenedToday={snap.totalMinutesListened > 0 || snap.history.length > 0}
+                      listenedToday={snap.listenedToday}
                       totalMinutes={snap.totalMinutesListened}
                       playbackRate={snap.playbackRate}
+                      autoCloudSync={snap.autoCloudSync}
+                      cloudSyncState={snap.cloudSyncState}
+                      lastCloudSyncAt={snap.lastCloudSyncAt}
                       history={snap.history}
                       ytHistory={snap.ytHistory}
                       statsById={snap.statsById}
@@ -401,6 +405,8 @@ export const App: React.FC = () => {
                       downloadingIds={downloadingIds}
                       onNavigate={setActiveView}
                       onOpenSyncPanel={() => handleOpenPanelTab('sync')}
+                      onToggleAutoCloudSync={(en) => auroraEngine.setAutoCloudSync(en)}
+                      onSyncCloudNow={() => void auroraEngine.syncCloudAccountNow()}
                       onSignIn={() => void auroraEngine.signInYouTubeMusic()}
                       onSignOut={() => void auroraEngine.signOutYouTubeMusic()}
                       onPlayTrack={(track, list) => void auroraEngine.playTrack(track, list, 'home')}
@@ -446,6 +452,12 @@ export const App: React.FC = () => {
                   {activeView === 'poster' && (
                     <PosterStudioView
                       track={posterTargetTrack || snap.currentTrack}
+                      availableTracks={[
+                        ...snap.queue,
+                        ...snap.likedTracks,
+                        ...recentlyPlayed,
+                        ...snap.homeShelves.flatMap((s) => s.tracks),
+                      ]}
                       lyrics={snap.lyrics}
                       currentTime={snap.currentTime}
                       onBack={() => {
@@ -544,6 +556,7 @@ export const App: React.FC = () => {
             <FullscreenCinemaView
               track={snap.currentTrack}
               lyrics={snap.lyrics}
+              isLoadingLyrics={snap.isLoadingLyrics}
               translateLang={snap.translateLang}
               translatedLines={snap.translatedLines}
               isTranslatingLyrics={snap.isTranslatingLyrics}
@@ -560,6 +573,11 @@ export const App: React.FC = () => {
               isDownloading={downloadingIds.has(snap.currentTrack.id)}
               shuffleMode={snap.shuffleMode}
               repeatMode={snap.repeatMode}
+              queue={snap.queue}
+              currentIndex={snap.currentIndex}
+              smartInjectedIDs={smartInjectedIDs}
+              onJumpToQueue={(idx) => void auroraEngine.jumpToQueueIndex(idx)}
+              onRemoveFromQueue={(idx) => auroraEngine.removeFromQueueAt(idx)}
               onClose={() => setFullPlayerOpen(false)}
               onTogglePlay={() => auroraEngine.togglePlayPause()}
               onPrev={() => void auroraEngine.previousTrack()}

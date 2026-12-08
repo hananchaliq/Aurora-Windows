@@ -61,6 +61,7 @@ export interface AudioEffectTemplate {
 }
 
 export type PosterTemplateId =
+  | 'depthCollage'
   | 'auvalysCard'
   | 'auroraFloat'
   | 'fotolive'
@@ -76,6 +77,32 @@ export type PosterTemplateId =
 
 export type PosterAspectId = '9x16' | '4x5' | '1x1';
 export type PosterThemeId = 'auto' | 'mocha' | 'obsidian' | 'midnight' | 'forest' | 'rose';
+export type DepthLayoutPresetId = 'viralFloat' | 'diagonalCascade' | 'crownArc' | 'dualSide';
+
+export interface DepthCardPlacement {
+  id: string;
+  track: Track;
+  x: number; // 0..1 normalized center X
+  y: number; // 0..1 normalized center Y
+  scale: number; // 0.65..1.35
+  tiltX: number; // -26..26 deg
+  tiltY: number; // -28..28 deg
+  rotateZ: number; // -22..22 deg
+  progressRatio: number; // 0.08..0.92
+  liked: boolean;
+}
+
+export interface PosterEmojiSticker {
+  id: string;
+  emoji: string;
+  x: number; // 0..1
+  y: number; // 0..1
+  scale: number; // 0.5..2.2
+  rotation: number; // -45..45 deg
+  inFrontOfSubject: boolean;
+}
+
+export type CloudSyncState = 'idle' | 'syncing' | 'synced' | 'error';
 
 export interface Track {
   id: string;

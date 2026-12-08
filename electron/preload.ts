@@ -1,17 +1,33 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
-  version: '1.1.0',
+  version: '1.2.0',
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
     close: () => ipcRenderer.invoke('window:close'),
     isMaximized: () => ipcRenderer.invoke('window:isMaximized') as Promise<boolean>,
+    isFocused: () => ipcRenderer.invoke('window:isFocused') as Promise<boolean>,
+    onFocusChanged: (cb: (focused: boolean) => void) => {
+      const listener = (_e: any, focused: boolean) => cb(Boolean(focused));
+      ipcRenderer.on('window:focusChanged', listener);
+      return () => ipcRenderer.removeListener('window:focusChanged', listener);
+    },
+    onMaximizeChanged: (cb: (maximized: boolean) => void) => {
+      const listener = (_e: any, maximized: boolean) => cb(Boolean(maximized));
+      ipcRenderer.on('window:maximizeChanged', listener);
+      return () => ipcRenderer.removeListener('window:maximizeChanged', listener);
+    },
   },
   auth: {
     getSummary: () => ipcRenderer.invoke('auth:summary'),
     signIn: () => ipcRenderer.invoke('auth:signIn'),
     signOut: () => ipcRenderer.invoke('auth:signOut'),
+  },
+  cloud: {
+    pullVault: () => ipcRenderer.invoke('cloud:pullVault'),
+    pushVault: (encodedBlob: string, knownPlaylistId?: string) =>
+      ipcRenderer.invoke('cloud:pushVault', encodedBlob, knownPlaylistId),
   },
   yt: {
     getHome: () => ipcRenderer.invoke('yt:home'),
@@ -71,6 +87,13 @@ const api = {
       clipDurationSeconds: number;
       aspect?: '9x16' | '4x5' | '1x1';
     }) => ipcRenderer.invoke('poster:exportMP4', params),
+    exportLiveMotionMP4: (params: {
+      frames: string[];
+      fps?: number;
+      trackId?: string;
+      trackTitle: string;
+      clipStartSeconds?: number;
+    }) => ipcRenderer.invoke('poster:exportLiveMotionMP4', params),
   },
   onMediaKey: (cb: (action: string) => void) => {
     const listener = (_e: any, action: string) => cb(action);

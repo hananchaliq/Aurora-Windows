@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   History,
   BarChart3,
@@ -12,9 +12,12 @@ import {
   LogOut,
   KeyRound,
   ArrowLeft,
+  Cloud,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   type AppView,
+  type CloudSyncState,
   type PlayHistoryEntry,
   type Track,
   type TrackPlayStat,
@@ -35,6 +38,9 @@ interface ProfileViewProps {
   listenedToday: boolean;
   totalMinutes: number;
   playbackRate: number;
+  autoCloudSync: boolean;
+  cloudSyncState: CloudSyncState;
+  lastCloudSyncAt: number | null;
   history: PlayHistoryEntry[];
   ytHistory: Track[];
   statsById: Record<string, TrackPlayStat>;
@@ -45,6 +51,8 @@ interface ProfileViewProps {
   downloadingIds: Set<string>;
   onNavigate: (view: AppView) => void;
   onOpenSyncPanel: () => void;
+  onToggleAutoCloudSync: (enabled: boolean) => void;
+  onSyncCloudNow: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onPlayTrack: (track: Track, list: Track[]) => void;
@@ -61,6 +69,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   listenedToday,
   totalMinutes,
   playbackRate,
+  autoCloudSync,
+  cloudSyncState,
+  lastCloudSyncAt,
   history,
   ytHistory,
   statsById,
@@ -71,6 +82,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   downloadingIds,
   onNavigate,
   onOpenSyncPanel,
+  onToggleAutoCloudSync,
+  onSyncCloudNow,
   onSignIn,
   onSignOut,
   onPlayTrack,
@@ -79,7 +92,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAddNext,
   onOpenPoster,
 }) => {
-  const [autoSync, setAutoSync] = useState(true);
+  const syncSubtitle = useMemo(() => {
+    if (!session.isSignedIn) return 'Masuk untuk sinkronisasi 1 akun di Windows, iOS & Android';
+    if (cloudSyncState === 'syncing') return 'Menyinkronkan streak, statistik & playlist lintas perangkat...';
+    if (lastCloudSyncAt) {
+      const hhmm = new Date(lastCloudSyncAt).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `Tersinkron di Windows, iOS & Android • ${hhmm}`;
+    }
+    return 'Sinkronisasi 3 perangkat aktif (Streak, Statistik & Playlist)';
+  }, [session.isSignedIn, cloudSyncState, lastCloudSyncAt]);
 
   const topTracks = useMemo(() => {
     return Object.values(statsById)
@@ -240,8 +264,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     },
     {
       icon: <ImageIcon className="w-[18px] h-[18px]" />,
-      title: 'Poster & Story Studio',
-      badge: '12 template',
+      title: 'Poster 3D & Story Studio',
+      badge: 'AI Depth + 12',
       onClick: () => onNavigate('poster'),
     },
     {
@@ -328,10 +352,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="text-[14.5px] font-bold text-white truncate">
                 {session.isSignedIn ? session.profile?.displayName || 'Akun YouTube Music' : 'Masuk YouTube Music'}
               </div>
-              <div className="text-[12.5px] text-white/60">
-                Sinkronkan lagu disukai, pustaka, dan playlist
+              <div className="text-[12.5px] text-white/60 flex items-center gap-1.5">
+                {cloudSyncState === 'synced' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#4BE3AC] shrink-0" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-[#4CC9F0] shrink-0" />
+                )}
+                <span className="truncate">{syncSubtitle}</span>
               </div>
             </div>
+            {session.isSignedIn && (
+              <TactileGlassButton
+                pressedScale={0.95}
+                hoverLift={0}
+                disabled={cloudSyncState === 'syncing'}
+                onClick={onSyncCloudNow}
+                className="px-3 py-1.5 rounded-full bg-[#1e2028] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${cloudSyncState === 'syncing' ? 'animate-spin text-[#4CC9F0]' : ''}`}
+                />
+                <span>{cloudSyncState === 'syncing' ? 'Menyinkron...' : 'Sinkronkan'}</span>
+              </TactileGlassButton>
+            )}
           </div>
 
           <div className="h-px bg-white/[0.08] ml-[54px]" />
@@ -342,12 +385,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <RefreshCw className="w-[18px] h-[18px]" />
             </span>
             <span className="flex-1 text-[14.5px] font-medium text-white">
-              Sinkronisasi otomatis dengan akun
+              Sinkronisasi 3 perangkat (Streak &amp; Pustaka)
             </span>
             <AuroraSpringSwitch
-              checked={autoSync}
-              onChange={setAutoSync}
-              ariaLabel="Sinkronisasi otomatis dengan akun"
+              checked={autoCloudSync}
+              onChange={onToggleAutoCloudSync}
+              ariaLabel="Sinkronisasi otomatis lintas perangkat"
             />
           </div>
 

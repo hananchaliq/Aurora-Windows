@@ -539,6 +539,8 @@ export async function fetchLikedSongs(session?: YTMusicCookieSession | null) {
   return detail.tracks;
 }
 
+export const AURORA_SYNC_VAULT_TITLE = 'Aurora Sync Vault';
+
 export async function fetchLibraryCollections(browseId: 'FEmusic_liked_playlists' | 'FEmusic_liked_albums', session?: YTMusicCookieSession | null) {
   if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) return [];
   const json: any = await innerTubePost('browse', { browseId }, INNERTUBE_PROFILES.webRemix, session);
@@ -552,7 +554,11 @@ export async function fetchLibraryCollections(browseId: 'FEmusic_liked_playlists
     }
     if (node.musicTwoRowItemRenderer) {
       const parsed = parseTwoRowItem(node.musicTwoRowItemRenderer);
-      if (parsed.collection && !seen.has(parsed.collection.id)) {
+      if (
+        parsed.collection &&
+        parsed.collection.title?.trim() !== AURORA_SYNC_VAULT_TITLE &&
+        !seen.has(parsed.collection.id)
+      ) {
         seen.add(parsed.collection.id);
         cols.push(parsed.collection);
       }
@@ -564,6 +570,140 @@ export async function fetchLibraryCollections(browseId: 'FEmusic_liked_playlists
   }
   walk(json?.contents);
   return cols;
+}
+
+function findSyncVaultBrowseIdInTree(root: any): string | null {
+  let found: string | null = null;
+  function walk(node: any) {
+    if (found || !node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const x of node) walk(x);
+      return;
+    }
+    if (node.musicTwoRowItemRenderer) {
+      const parsed = parseTwoRowItem(node.musicTwoRowItemRenderer);
+      if (parsed.collection?.title?.trim() === AURORA_SYNC_VAULT_TITLE) {
+        found = parsed.collection.browseId;
+        return;
+      }
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') walk(val);
+    }
+  }
+  walk(root);
+  return found;
+}
+
+function extractSyncBlobFromTree(root: any): string | null {
+  let best: string | null = null;
+  function consider(candidate: string) {
+    if (!candidate.includes('AURORA_SYNC_V1:')) return;
+    if (!best || candidate.length > best.length) {
+      best = candidate;
+    }
+  }
+  function walk(node: any) {
+    if (!node) return;
+    if (typeof node === 'string') {
+      consider(node);
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const x of node) walk(x);
+      return;
+    }
+    if (typeof node === 'object') {
+      const text = runsText(node);
+      if (text) consider(text);
+      for (const val of Object.values(node)) {
+        walk(val);
+      }
+    }
+  }
+  walk(root);
+  return best;
+}
+
+export async function readAuroraSyncVault(
+  session?: YTMusicCookieSession | null
+): Promise<{ playlistId?: string; rawBlob?: string }> {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) {
+    return {};
+  }
+  try {
+    const libJson: any = await innerTubePost(
+      'browse',
+      { browseId: 'FEmusic_liked_playlists' },
+      INNERTUBE_PROFILES.webRemix,
+      session
+    );
+    const browseId = findSyncVaultBrowseIdInTree(libJson?.contents);
+    if (!browseId) return {};
+    const playlistId = browseId.startsWith('VL') ? browseId.slice(2) : browseId;
+    const detailJson: any = await innerTubePost(
+      'browse',
+      { browseId: browseId.startsWith('VL') ? browseId : `VL${browseId}` },
+      INNERTUBE_PROFILES.webRemix,
+      session
+    );
+    const rawBlob = extractSyncBlobFromTree(detailJson);
+    return { playlistId, rawBlob: rawBlob ?? undefined };
+  } catch {
+    return {};
+  }
+}
+
+export async function writeAuroraSyncVault(
+  encodedBlob: string,
+  knownPlaylistId?: string,
+  session?: YTMusicCookieSession | null
+): Promise<{ ok: boolean; playlistId?: string }> {
+  if (!session?.cookies?.SAPISID && !session?.cookies?.['__Secure-3PAPISID']) {
+    return { ok: false };
+  }
+  try {
+    let playlistId = knownPlaylistId;
+    if (!playlistId) {
+      const existing = await readAuroraSyncVault(session);
+      playlistId = existing.playlistId;
+    }
+    if (!playlistId) {
+      const created: any = await innerTubePost(
+        'playlist/create',
+        {
+          title: AURORA_SYNC_VAULT_TITLE,
+          description: encodedBlob,
+          privacyStatus: 'PRIVATE',
+        },
+        INNERTUBE_PROFILES.webRemix,
+        session
+      );
+      const newId = created?.playlistId;
+      if (typeof newId === 'string' && newId.length > 0) {
+        return { ok: true, playlistId: newId };
+      }
+      return { ok: false };
+    }
+
+    await innerTubePost(
+      'browse/edit_playlist',
+      {
+        playlistId,
+        actions: [
+          {
+            action: 'ACTION_SET_PLAYLIST_DESCRIPTION',
+            playlistDescription: encodedBlob,
+          },
+        ],
+      },
+      INNERTUBE_PROFILES.webRemix,
+      session
+    );
+    return { ok: true, playlistId };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function setLikeStatus(videoId: string, like: boolean, session?: YTMusicCookieSession | null) {

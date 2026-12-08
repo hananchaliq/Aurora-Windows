@@ -12,15 +12,21 @@ import {
   fetchLibraryCollections,
   fetchLikedSongs,
   fetchNextUpTracks,
+  readAuroraSyncVault,
   searchYTMusic,
   setLikeStatus,
+  writeAuroraSyncVault,
 } from './services/ytmusic';
 import { clearStreamCache, resolveAudioStream } from './services/streamExtractor';
 import { fetchLyrics, fetchSponsorBlockSegments, translateLines } from './services/lyrics';
 import { fetchSpotifyPreview, matchSpotifySeedsToYTMusic } from './services/spotifyImport';
 import { OfflineStorageService } from './services/offline';
 import { ListenTogetherService } from './services/listenTogether';
-import { exportPosterVideoWithMusic, savePosterPNG } from './services/posterExport';
+import {
+  exportLivePosterMotionMP4,
+  exportPosterVideoWithMusic,
+  savePosterPNG,
+} from './services/posterExport';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -397,6 +403,19 @@ function createWindow() {
     void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  mainWindow.on('focus', () => {
+    mainWindow?.webContents.send('window:focusChanged', true);
+  });
+  mainWindow.on('blur', () => {
+    mainWindow?.webContents.send('window:focusChanged', false);
+  });
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximizeChanged', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximizeChanged', false);
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -407,7 +426,7 @@ function setupTray() {
   if (!fs.existsSync(iconPath)) return;
   const img = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
   tray = new Tray(img);
-  tray.setToolTip('Aurora Music v1.1.0');
+  tray.setToolTip('Aurora Music v1.2.0');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Buka Aurora', click: () => mainWindow?.show() },
@@ -430,6 +449,16 @@ function registerIPC() {
   });
   ipcMain.handle('window:close', () => mainWindow?.close());
   ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
+  ipcMain.handle('window:isFocused', () => mainWindow?.isFocused() ?? true);
+
+  ipcMain.handle('cloud:pullVault', () => readAuroraSyncVault(authService.getSession()));
+  ipcMain.handle('cloud:pushVault', (_e, encodedBlob: string, knownPlaylistId?: string) =>
+    writeAuroraSyncVault(
+      String(encodedBlob || ''),
+      knownPlaylistId ? String(knownPlaylistId) : undefined,
+      authService.getSession()
+    )
+  );
 
   ipcMain.handle('auth:summary', () => authService.getSummary());
   ipcMain.handle('auth:signIn', () => authService.openLoginWindow(mainWindow));
@@ -468,8 +497,14 @@ function registerIPC() {
     return true;
   });
 
+  const isValidVideoId = (raw: unknown): string | null => {
+    const clean = String(raw ?? '').trim();
+    return /^[A-Za-z0-9_-]{6,20}$/.test(clean) ? clean : null;
+  };
+
   ipcMain.handle('yt:resolveStream', async (_e, videoId: string, quality: any, forceRefresh: boolean) => {
-    const cleanId = String(videoId || '').trim();
+    const cleanId = isValidVideoId(videoId);
+    if (!cleanId) throw new Error('ID lagu tidak valid');
     const offlinePath = offlineService.getLocalPath(cleanId);
     if (offlinePath && !forceRefresh) {
       return {
@@ -508,9 +543,11 @@ function registerIPC() {
   ipcMain.handle('lyrics:translate', (_e, lines: string[], lang: 'id' | 'en') =>
     translateLines(Array.isArray(lines) ? lines : [], lang === 'en' ? 'en' : 'id')
   );
-  ipcMain.handle('lyrics:sponsorBlock', (_e, videoId: string) =>
-    fetchSponsorBlockSegments(String(videoId || ''))
-  );
+  ipcMain.handle('lyrics:sponsorBlock', (_e, videoId: string) => {
+    const cleanId = isValidVideoId(videoId);
+    if (!cleanId) return [];
+    return fetchSponsorBlockSegments(cleanId);
+  });
 
   ipcMain.handle('spotify:preview', (_e, url: string) => fetchSpotifyPreview(String(url || '')));
   ipcMain.handle('spotify:match', (_e, seeds: any[]) =>
@@ -518,9 +555,12 @@ function registerIPC() {
   );
 
   ipcMain.handle('offline:list', () => offlineService.list());
-  ipcMain.handle('offline:download', (_e, track: any, quality: any) =>
-    offlineService.download(track, quality || 'high')
-  );
+  ipcMain.handle('offline:download', (_e, track: any, quality: any) => {
+    if (!track || typeof track !== 'object' || !isValidVideoId(track.id)) {
+      throw new Error('Metadata lagu offline tidak valid');
+    }
+    return offlineService.download(track, quality || 'high');
+  });
   ipcMain.handle('offline:remove', (_e, trackId: string) => offlineService.remove(String(trackId || '')));
   ipcMain.handle('offline:clearAll', () => offlineService.clearAll());
 
@@ -546,6 +586,18 @@ function registerIPC() {
       clipDurationSeconds: params?.clipDurationSeconds,
       aspect: params?.aspect === '4x5' ? '4x5' : params?.aspect === '1x1' ? '1x1' : '9x16',
       offlineAudioPath: offlineService.getLocalPath(String(params?.trackId || '')),
+    })
+  );
+  ipcMain.handle('poster:exportLiveMotionMP4', (_e, params: any) =>
+    exportLivePosterMotionMP4({
+      frames: Array.isArray(params?.frames) ? params.frames : [],
+      fps: Number(params?.fps) || 24,
+      trackId: params?.trackId,
+      trackTitle: params?.trackTitle,
+      clipStartSeconds: params?.clipStartSeconds,
+      offlineAudioPath: params?.trackId
+        ? offlineService.getLocalPath(String(params.trackId))
+        : null,
     })
   );
 }

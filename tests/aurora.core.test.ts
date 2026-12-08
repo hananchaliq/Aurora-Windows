@@ -12,6 +12,15 @@ import {
   transposeChord,
 } from '../src/core/guitarChordService';
 import { buildTrackLyrics, findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
+import { evaluateLyricsCandidate, isInstrumentalTrackTitle } from '../electron/services/lyrics';
+import {
+  buildCloudSyncPayload,
+  computeStreakFromDayKeys,
+  decodeCloudSyncBlob,
+  encodeCloudSyncBlob,
+  mergeCloudSyncState,
+} from '../src/core/cloudSync';
+import { buildDefaultDepthPlacements } from '../src/core/depthPosterRenderer';
 import { normalizeFragmentedMP4Buffer } from '../electron/services/mp4Normalizer';
 import {
   AUDIO_EFFECT_TEMPLATES,
@@ -54,7 +63,7 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
   return moov;
 }
 
-describe('Aurora Windows v1.1.0 Core Engine Tests', () => {
+describe('Aurora Windows v1.2.0 Core Engine Tests', () => {
   it('provides 12 Auralys audio effect templates including 8D Audio and Slowed + Reverb', () => {
     expect(AUDIO_EFFECT_TEMPLATES.length).toBeGreaterThanOrEqual(12);
     const eightD = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'audio8d');
@@ -64,23 +73,105 @@ describe('Aurora Windows v1.1.0 Core Engine Tests', () => {
     expect(slowedRev?.reverbWet).toBeGreaterThan(0.4);
   });
 
-  it('auto-syncs plain lyrics with proportional timestamps and scales slowed LRC durations', () => {
+  it('strictly rejects plain unsynced lyrics, wrong songs, and instrumentals while scaling verified slowed LRC', () => {
+    // Plain lyrics must NEVER synthesize fake timestamps
     const plain = buildTrackLyrics(
       { plainLyrics: 'Baris satu\nBaris dua\nBaris tiga\nBaris empat', source: 'LRCLIB' },
       200
     );
-    expect(plain?.isSynced).toBe(true);
-    expect(plain?.lines.every((l) => l.timeSeconds !== null)).toBe(true);
+    expect(plain).toBeNull();
 
+    // Valid 4+ line synced LRC on confirmed slowed track scales cleanly
     const slowed = buildTrackLyrics(
       {
-        syncedLrc: '[00:10.00]Satu\n[00:20.00]Dua',
+        syncedLrc: '[00:10.00]Satu\n[00:20.00]Dua\n[00:30.00]Tiga\n[00:40.00]Empat',
         lrcDurationSeconds: 180,
         source: 'LRCLIB Synced',
       },
       216
     );
+    expect(slowed?.isSynced).toBe(true);
     expect(slowed?.lines[0]?.timeSeconds).toBeCloseTo(12.0, 1);
+
+    // Anti-hallucination lyrics candidate checks
+    const sampleSynced = '[00:10.00]Line 1\n[00:15.00]Line 2\n[00:20.00]Line 3\n[00:25.00]Line 4';
+    expect(isInstrumentalTrackTitle('bye (instrumental slowed)')).toBe(true);
+    expect(
+      evaluateLyricsCandidate('bye (instrumental slowed)', 'Altare', 205, {
+        trackName: 'Bye',
+        artistName: 'Altare',
+        duration: 205,
+        syncedLyrics: sampleSynced,
+      }).valid
+    ).toBe(false);
+
+    // Wrong artist & song must be rejected
+    expect(
+      evaluateLyricsCandidate('Blinding Lights', 'The Weeknd', 200, {
+        trackName: 'Blinding Shadows',
+        artistName: 'Random Cover Band',
+        duration: 200,
+        syncedLyrics: sampleSynced,
+      }).valid
+    ).toBe(false);
+
+    // Exact match passes
+    expect(
+      evaluateLyricsCandidate('Blinding Lights', 'The Weeknd', 200, {
+        trackName: 'Blinding Lights',
+        artistName: 'The Weeknd',
+        duration: 201,
+        syncedLyrics: sampleSynced,
+      }).valid
+    ).toBe(true);
+  });
+
+  it('encodes, decodes, and conflict-free merges 3-device Aurora Sync Vault state identically', () => {
+    const local = {
+      activeDayKeys: ['2026-12-06', '2026-12-07'],
+      totalSeconds: 1800,
+      statsById: {
+        a: { track: makeTrack('a', 'Song A', 'Artist A', 210), playCount: 4, totalSeconds: 800, lastPlayedAt: 1000 },
+      },
+      localPlaylists: [
+        { id: 'pl1', title: 'Chill', tracks: [makeTrack('a', 'Song A', 'Artist A', 210)], isSyncedWithYTMusic: false, createdAt: 100 },
+      ],
+    };
+    const remote = buildCloudSyncPayload({
+      activeDayKeys: ['2026-12-05', '2026-12-07', '2026-12-08'],
+      totalSeconds: 2400,
+      statsById: {
+        a: { track: makeTrack('a', 'Song A', 'Artist A', 210), playCount: 7, totalSeconds: 1100, lastPlayedAt: 2000 },
+        b: { track: makeTrack('b', 'Song B', 'Artist B', 190), playCount: 3, totalSeconds: 500, lastPlayedAt: 2100 },
+      },
+      localPlaylists: [
+        { id: 'pl2', title: 'Night Drive', tracks: [makeTrack('b', 'Song B', 'Artist B', 190)], isSyncedWithYTMusic: false, createdAt: 200 },
+      ],
+    });
+
+    const blob = encodeCloudSyncBlob(remote);
+    const decoded = decodeCloudSyncBlob(blob);
+    expect(decoded).not.toBeNull();
+    const merged = mergeCloudSyncState(local, decoded!);
+    expect(computeStreakFromDayKeys(merged.activeDayKeys, '2026-12-08')).toBe(4);
+    expect(merged.totalSeconds).toBe(2400);
+    expect(merged.statsById['a']?.playCount).toBe(7);
+    expect(merged.statsById['b']?.playCount).toBe(3);
+    expect(merged.localPlaylists.length).toBe(2);
+  });
+
+  it('builds 3D Depth Collage placements cleanly for 1 to 5 songs', () => {
+    const five = [
+      makeTrack('1', 'Song 1', 'A'),
+      makeTrack('2', 'Song 2', 'B'),
+      makeTrack('3', 'Song 3', 'C'),
+      makeTrack('4', 'Song 4', 'D'),
+      makeTrack('5', 'Song 5', 'E'),
+    ];
+    for (let n = 1; n <= 5; n++) {
+      const placements = buildDefaultDepthPlacements(five.slice(0, n), 'viralFloat');
+      expect(placements.length).toBe(n);
+    }
   });
 
   it('upgrades artwork URLs cleanly and provides complete EQ & Mood presets', () => {
