@@ -55,10 +55,10 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         aria-label={`Putar ${track.title}`}
       >
         {isCurrent && isPlaying ? (
-          <span className="flex items-end gap-[2px] h-3">
-            <span className="w-[2.5px] h-3 bg-[#6bdcff] rounded-full animate-pulse" />
-            <span className="w-[2.5px] h-2 bg-[#6bdcff] rounded-full animate-pulse" />
-            <span className="w-[2.5px] h-2.5 bg-[#6bdcff] rounded-full animate-pulse" />
+          <span className="flex items-end gap-[2px] h-3.5">
+            <span className="aurora-eq-1 w-[2.5px] bg-[#6bdcff] rounded-full" />
+            <span className="aurora-eq-2 w-[2.5px] bg-[#6bdcff] rounded-full" />
+            <span className="aurora-eq-3 w-[2.5px] bg-[#6bdcff] rounded-full" />
           </span>
         ) : (
           <>

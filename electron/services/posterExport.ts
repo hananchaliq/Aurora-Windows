@@ -66,7 +66,7 @@ export async function exportPosterVideoWithMusic(params: {
   trackTitle: string;
   clipStartSeconds: number;
   clipDurationSeconds: number;
-  aspect?: '9x16' | '4x5';
+  aspect?: '9x16' | '4x5' | '1x1';
   offlineAudioPath?: string | null;
 }): Promise<{ saved: boolean; filePath?: string; error?: string }> {
   let tmpDir = '';
@@ -113,7 +113,8 @@ export async function exportPosterVideoWithMusic(params: {
     const rawStart = Number(params.clipStartSeconds);
     const start = Number.isFinite(rawStart) ? Math.max(0, Math.min(3600, rawStart)) : 0;
     const fadeOutStart = Math.max(0, dur - 0.8);
-    const targetSize = params.aspect === '4x5' ? '1080x1350' : '1080x1920';
+    const targetSize =
+      params.aspect === '1x1' ? '1080x1080' : params.aspect === '4x5' ? '1080x1350' : '1080x1920';
     const ffmpeg = findFfmpegPath();
 
     // Single still image -> zoompan produces exactly dur * 30 frames (NO -loop 1 multiplier bug!)

@@ -31,17 +31,51 @@ export type AudioEQPresetId =
 
 export type PlaybackMoodPresetId = 'ultraSlowed' | 'slowed' | 'normal' | 'spedUp' | 'nightcore';
 
+export type AudioToneFilterMode = 'off' | 'lofi' | 'underwater';
+
+export type AudioEffectTemplateId =
+  | 'original'
+  | 'audio8d'
+  | 'slowedReverb'
+  | 'ultraSlowed'
+  | 'spedUp'
+  | 'nightcore'
+  | 'bassBoost'
+  | 'phonkClub'
+  | 'concertHall'
+  | 'lofiRadio'
+  | 'underwater'
+  | 'vocalStudio';
+
+export interface AudioEffectTemplate {
+  id: AudioEffectTemplateId;
+  label: string;
+  subtitle: string;
+  eqPreset: AudioEQPresetId;
+  bands: [number, number, number, number, number];
+  rate: number;
+  pitchShift: boolean;
+  spatial8D: boolean;
+  reverbWet: number; // 0..1
+  toneFilter: AudioToneFilterMode;
+}
+
 export type PosterTemplateId =
+  | 'auvalysCard'
+  | 'auroraFloat'
   | 'fotolive'
+  | 'lyricCinema'
   | 'vinyl'
-  | 'polaroid'
-  | 'receipt'
   | 'cdjewel'
+  | 'cassette'
+  | 'polaroid'
   | 'magazine'
+  | 'receipt'
   | 'lockscreen'
   | 'neon';
 
-export type PosterAspectId = '9x16' | '4x5';
+export type PosterAspectId = '9x16' | '4x5' | '1x1';
+export type PosterThemeId = 'auto' | 'mocha' | 'obsidian' | 'midnight' | 'forest' | 'rose';
 
 export interface Track {
   id: string;
@@ -165,6 +199,153 @@ export const MOOD_PRESETS: Record<PlaybackMoodPresetId, { label: string; rate: n
   spedUp: { label: 'Sped Up', rate: 1.15, pitchShift: true },
   nightcore: { label: 'Nightcore', rate: 1.24, pitchShift: true },
 };
+
+export const AUDIO_EFFECT_TEMPLATES: AudioEffectTemplate[] = [
+  {
+    id: 'original',
+    label: 'Original',
+    subtitle: 'Suara murni studio',
+    eqPreset: 'flat',
+    bands: [0, 0, 0, 0, 0],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: false,
+    reverbWet: 0,
+    toneFilter: 'off',
+  },
+  {
+    id: 'audio8d',
+    label: '8D Audio',
+    subtitle: 'Putar ruang 360° L↔R',
+    eqPreset: 'airPodsIEM',
+    bands: [2.5, 1.5, 0.5, 2.5, 3.5],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: true,
+    reverbWet: 0.32,
+    toneFilter: 'off',
+  },
+  {
+    id: 'slowedReverb',
+    label: 'Slowed + Reverb',
+    subtitle: '0.86× pitch + gema luas',
+    eqPreset: 'lateNight',
+    bands: [4.5, 2.5, -1.0, 0.5, -1.0],
+    rate: 0.86,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.52,
+    toneFilter: 'off',
+  },
+  {
+    id: 'ultraSlowed',
+    label: 'Ultra Slowed',
+    subtitle: '0.76× dalam + sub-bass',
+    eqPreset: 'bassBoost',
+    bands: [6.5, 4.0, -1.5, 0.0, -2.0],
+    rate: 0.76,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.58,
+    toneFilter: 'off',
+  },
+  {
+    id: 'spedUp',
+    label: 'Sped Up',
+    subtitle: '1.16× cepat & enerjik',
+    eqPreset: 'flat',
+    bands: [1.5, 0.5, 1.0, 2.0, 2.5],
+    rate: 1.16,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.08,
+    toneFilter: 'off',
+  },
+  {
+    id: 'nightcore',
+    label: 'Nightcore',
+    subtitle: '1.24× tinggi & cerah',
+    eqPreset: 'vocalClarity',
+    bands: [2.0, 1.0, 2.0, 3.5, 4.0],
+    rate: 1.24,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.14,
+    toneFilter: 'off',
+  },
+  {
+    id: 'bassBoost',
+    label: 'Bass Boost',
+    subtitle: 'Dentuman sub-bass kuat',
+    eqPreset: 'bassBoost',
+    bands: [8.0, 5.0, 0.5, 1.0, 2.0],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: false,
+    reverbWet: 0.05,
+    toneFilter: 'off',
+  },
+  {
+    id: 'phonkClub',
+    label: 'Phonk / Club',
+    subtitle: 'Sub-bass + punch ruang',
+    eqPreset: 'phonkClub',
+    bands: [7.5, 5.0, -1.0, 2.5, 4.5],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: false,
+    reverbWet: 0.22,
+    toneFilter: 'off',
+  },
+  {
+    id: 'concertHall',
+    label: 'Concert Hall',
+    subtitle: 'Gema panggung live luas',
+    eqPreset: 'acoustic',
+    bands: [3.0, 1.5, 1.5, 3.0, 3.5],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: false,
+    reverbWet: 0.65,
+    toneFilter: 'off',
+  },
+  {
+    id: 'lofiRadio',
+    label: 'Lo-Fi Nostalgia',
+    subtitle: 'Hangat ala kaset retro',
+    eqPreset: 'lateNight',
+    bands: [2.0, 3.0, 1.5, -3.5, -6.5],
+    rate: 0.96,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.25,
+    toneFilter: 'lofi',
+  },
+  {
+    id: 'underwater',
+    label: 'Underwater',
+    subtitle: 'Teredam lembut & dalam',
+    eqPreset: 'custom',
+    bands: [5.5, 2.0, -4.0, -8.0, -10.0],
+    rate: 0.94,
+    pitchShift: true,
+    spatial8D: false,
+    reverbWet: 0.45,
+    toneFilter: 'underwater',
+  },
+  {
+    id: 'vocalStudio',
+    label: 'Vokal Studio',
+    subtitle: 'Vokal jernih & fokus',
+    eqPreset: 'vocalClarity',
+    bands: [-1.5, 1.5, 5.0, 4.0, 1.5],
+    rate: 1.0,
+    pitchShift: false,
+    spatial8D: false,
+    reverbWet: 0.12,
+    toneFilter: 'off',
+  },
+];
 
 export interface ListenRoomState {
   isActive: boolean;

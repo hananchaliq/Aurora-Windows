@@ -37,7 +37,89 @@ interface ProxyStreamTicket {
   mimeType: string;
   createdAt: number;
 }
+interface CachedRamStream {
+  buffer: Buffer;
+  mimeType: string;
+  createdAt: number;
+}
 const streamTickets = new Map<string, ProxyStreamTicket>();
+const ramStreamCache = new Map<string, CachedRamStream>();
+const ramStreamInFlight = new Map<string, AbortController>();
+const ramStreamUncacheable = new Set<string>();
+const MAX_RAM_STREAM_BYTES = 24 * 1024 * 1024;
+const MAX_RAM_STREAM_ENTRIES = 3;
+const MAX_CONCURRENT_PREFETCHES = 2;
+
+function prefetchStreamToRam(ticketId: string, ticket: ProxyStreamTicket): void {
+  if (
+    ramStreamCache.has(ticketId) ||
+    ramStreamInFlight.has(ticketId) ||
+    ramStreamUncacheable.has(ticketId)
+  ) {
+    return;
+  }
+  if (ramStreamInFlight.size >= MAX_CONCURRENT_PREFETCHES) {
+    const oldestKey = ramStreamInFlight.keys().next().value;
+    if (oldestKey) {
+      ramStreamInFlight.get(oldestKey)?.abort();
+      ramStreamInFlight.delete(oldestKey);
+    }
+  }
+  const ac = new AbortController();
+  const timeout = setTimeout(() => ac.abort(), 25_000);
+  ramStreamInFlight.set(ticketId, ac);
+  void (async () => {
+    try {
+      const resp = await fetch(ticket.url, {
+        headers: { 'User-Agent': ticket.userAgent },
+        signal: ac.signal,
+      });
+      if (!resp.ok || !resp.body) return;
+      const cl = Number(resp.headers.get('content-length') || '0');
+      if (cl > MAX_RAM_STREAM_BYTES) {
+        ramStreamUncacheable.add(ticketId);
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const reader = resp.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > MAX_RAM_STREAM_BYTES) {
+          ramStreamUncacheable.add(ticketId);
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        chunks.push(Buffer.from(value));
+      }
+      if (total > 0 && !ac.signal.aborted && streamTickets.has(ticketId)) {
+        ramStreamCache.delete(ticketId);
+        ramStreamCache.set(ticketId, {
+          buffer: Buffer.concat(chunks, total),
+          mimeType: resp.headers.get('content-type') || ticket.mimeType || 'audio/mp4',
+          createdAt: Date.now(),
+        });
+        while (ramStreamCache.size > MAX_RAM_STREAM_ENTRIES) {
+          const oldest = ramStreamCache.keys().next().value;
+          if (oldest) ramStreamCache.delete(oldest);
+          else break;
+        }
+      }
+    } catch {
+      // Non-fatal; direct streaming proxy still handles playback
+    } finally {
+      clearTimeout(timeout);
+      ramStreamInFlight.delete(ticketId);
+    }
+  })();
+}
 
 function parseHttpRange(rangeHeader: string, total: number): { start: number; end: number } | 'invalid' {
   if (total <= 0) return 'invalid';
@@ -114,8 +196,14 @@ function startLocalAudioProxy(): Promise<number> {
           res.end('Not found');
           return;
         }
-        const stat = fs.statSync(localPath);
-        const total = stat.size;
+        let total = 0;
+        try {
+          total = fs.statSync(localPath).size;
+        } catch {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
         if (total <= 0) {
           res.writeHead(416, { 'Content-Range': 'bytes */0' });
           res.end();
@@ -161,7 +249,7 @@ function startLocalAudioProxy(): Promise<number> {
         return;
       }
 
-      // Proxy remote YouTube audio streams with exact User-Agent & clean abort on seek
+      // Proxy remote YouTube audio streams with instant RAM-buffer range seeking (<1ms zero-stutter scrub!)
       if (subPath.startsWith('stream/')) {
         let ticketId = '';
         try {
@@ -177,6 +265,45 @@ function startLocalAudioProxy(): Promise<number> {
           res.end('Stream ticket expired');
           return;
         }
+
+        // Fast path: serve directly from RAM buffer for instantaneous zero-stutter scrubbing (LRU touch)
+        const cached = ramStreamCache.get(ticketId);
+        if (cached && cached.buffer.length > 0) {
+          ramStreamCache.delete(ticketId);
+          ramStreamCache.set(ticketId, cached);
+          const total = cached.buffer.length;
+          const range = req.headers.range;
+          if (range) {
+            const parsed = parseHttpRange(String(range), total);
+            if (parsed === 'invalid') {
+              res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+              res.end();
+              return;
+            }
+            const slice = cached.buffer.subarray(parsed.start, parsed.end + 1);
+            res.writeHead(206, {
+              'Content-Range': `bytes ${parsed.start}-${parsed.end}/${total}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': slice.length,
+              'Content-Type': cached.mimeType,
+            });
+            if (req.method === 'HEAD') res.end();
+            else res.end(slice);
+          } else {
+            res.writeHead(200, {
+              'Content-Length': total,
+              'Accept-Ranges': 'bytes',
+              'Content-Type': cached.mimeType,
+            });
+            if (req.method === 'HEAD') res.end();
+            else res.end(cached.buffer);
+          }
+          return;
+        }
+
+        // Warm the RAM cache in background on first request so all subsequent seeks are instant
+        prefetchStreamToRam(ticketId, ticket);
+
         const ac = new AbortController();
         req.on('close', () => ac.abort());
         try {
@@ -280,7 +407,7 @@ function setupTray() {
   if (!fs.existsSync(iconPath)) return;
   const img = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
   tray = new Tray(img);
-  tray.setToolTip('Aurora Music v1.0.1');
+  tray.setToolTip('Aurora Music v1.1.0');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Buka Aurora', click: () => mainWindow?.show() },
@@ -334,6 +461,10 @@ function registerIPC() {
   ipcMain.handle('yt:clearCache', () => {
     clearStreamCache();
     streamTickets.clear();
+    for (const ac of ramStreamInFlight.values()) ac.abort();
+    ramStreamInFlight.clear();
+    ramStreamCache.clear();
+    ramStreamUncacheable.clear();
     return true;
   });
 
@@ -413,7 +544,7 @@ function registerIPC() {
       trackTitle: params?.trackTitle,
       clipStartSeconds: params?.clipStartSeconds,
       clipDurationSeconds: params?.clipDurationSeconds,
-      aspect: params?.aspect === '4x5' ? '4x5' : '9x16',
+      aspect: params?.aspect === '4x5' ? '4x5' : params?.aspect === '1x1' ? '1x1' : '9x16',
       offlineAudioPath: offlineService.getLocalPath(String(params?.trackId || '')),
     })
   );

@@ -1,6 +1,9 @@
 import {
+  AUDIO_EFFECT_TEMPLATES,
   AudioEQPresetId,
+  AudioEffectTemplateId,
   AudioQuality,
+  AudioToneFilterMode,
   EQ_PRESETS,
   HomeShelf,
   ListenRoomState,
@@ -66,6 +69,10 @@ export interface AuroraPlayerSnapshot {
   shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
   quality: AudioQuality;
+  effectTemplate: AudioEffectTemplateId;
+  spatial8DEnabled: boolean;
+  reverbWet: number;
+  toneFilterMode: AudioToneFilterMode;
   eqPreset: AudioEQPresetId;
   eqBands: [number, number, number, number, number];
   moodPreset: PlaybackMoodPresetId;
@@ -109,6 +116,10 @@ interface StreakRecord {
 interface PersistedPrefs {
   volume: number;
   quality: AudioQuality;
+  effectTemplate: AudioEffectTemplateId;
+  spatial8DEnabled: boolean;
+  reverbWet: number;
+  toneFilterMode: AudioToneFilterMode;
   eqPreset: AudioEQPresetId;
   eqBands: [number, number, number, number, number];
   moodPreset: PlaybackMoodPresetId;
@@ -155,6 +166,24 @@ function yesterdayKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function createStereoHallImpulse(ctx: AudioContext, durationSec = 2.3, decay = 2.6): AudioBuffer {
+  const sampleRate = ctx.sampleRate || 44100;
+  const length = Math.max(1, Math.floor(sampleRate * durationSec));
+  const impulse = ctx.createBuffer(2, length, sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = impulse.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const env = Math.pow(1 - t, decay);
+      const white = Math.random() * 2 - 1;
+      lp = lp * 0.62 + white * 0.38;
+      data[i] = lp * env * 0.72;
+    }
+  }
+  return impulse;
+}
+
 function fisherYatesShuffle(tracks: Track[], seed: Track): Track[] {
   const rest = tracks.filter((t) => t.id !== seed.id);
   for (let i = rest.length - 1; i > 0; i--) {
@@ -169,9 +198,17 @@ export class AuroraAudioEngine {
   private audioCtx: AudioContext | null = null;
   private sourceNode: MediaElementAudioSourceNode | null = null;
   private eqNodes: BiquadFilterNode[] = [];
+  private toneFilterNode: BiquadFilterNode | null = null;
+  private dryGainNode: GainNode | null = null;
+  private wetGainNode: GainNode | null = null;
+  private convolverNode: ConvolverNode | null = null;
+  private pannerNode: StereoPannerNode | null = null;
   private gainNode: GainNode | null = null;
   private analyserNode: AnalyserNode | null = null;
   private freqBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
+  private spatialLfoHandle: number | null = null;
+  private spatialPhase = 0;
+  private playbackClockHandle: number | null = null;
 
   private listeners = new Set<(snap: AuroraPlayerSnapshot) => void>();
   private state: AuroraPlayerSnapshot;
@@ -245,6 +282,10 @@ export class AuroraAudioEngine {
       shuffleMode: prefs.shuffleMode ?? 'off',
       repeatMode: prefs.repeatMode ?? 'off',
       quality: prefs.quality ?? 'high',
+      effectTemplate: prefs.effectTemplate ?? 'original',
+      spatial8DEnabled: Boolean(prefs.spatial8DEnabled),
+      reverbWet: typeof prefs.reverbWet === 'number' && Number.isFinite(prefs.reverbWet) ? Math.max(0, Math.min(1, prefs.reverbWet)) : 0,
+      toneFilterMode: prefs.toneFilterMode ?? 'off',
       eqPreset: prefs.eqPreset ?? 'flat',
       eqBands,
       moodPreset: prefs.moodPreset ?? 'normal',
@@ -327,6 +368,10 @@ export class AuroraAudioEngine {
     const p: PersistedPrefs = {
       volume: this.state.volume,
       quality: this.state.quality,
+      effectTemplate: this.state.effectTemplate,
+      spatial8DEnabled: this.state.spatial8DEnabled,
+      reverbWet: this.state.reverbWet,
+      toneFilterMode: this.state.toneFilterMode,
       eqPreset: this.state.eqPreset,
       eqBands: this.state.eqBands,
       moodPreset: this.state.moodPreset,
@@ -386,6 +431,18 @@ export class AuroraAudioEngine {
         filter.gain.value = this.state.eqBands[idx] ?? 0;
         return filter;
       });
+      const toneFilter = createdCtx.createBiquadFilter();
+      toneFilter.type = 'allpass';
+      toneFilter.frequency.value = 20000;
+
+      const dryGain = createdCtx.createGain();
+      const wetGain = createdCtx.createGain();
+      const convolver = createdCtx.createConvolver();
+      convolver.buffer = createStereoHallImpulse(createdCtx, 2.3, 2.6);
+
+      const panner = createdCtx.createStereoPanner();
+      panner.pan.value = 0;
+
       const gain = createdCtx.createGain();
       gain.gain.value = this.state.isMuted ? 0 : this.state.volume;
 
@@ -398,20 +455,100 @@ export class AuroraAudioEngine {
         node.connect(eq);
         node = eq;
       }
-      node.connect(gain);
+      node.connect(toneFilter);
+      toneFilter.connect(dryGain);
+      toneFilter.connect(convolver);
+      convolver.connect(wetGain);
+
+      dryGain.connect(panner);
+      wetGain.connect(panner);
+      panner.connect(gain);
       gain.connect(analyser);
       analyser.connect(createdCtx.destination);
 
       this.audioCtx = createdCtx;
       this.sourceNode = source;
       this.eqNodes = eqNodes;
+      this.toneFilterNode = toneFilter;
+      this.dryGainNode = dryGain;
+      this.wetGainNode = wetGain;
+      this.convolverNode = convolver;
+      this.pannerNode = panner;
       this.gainNode = gain;
       this.analyserNode = analyser;
       this.freqBuffer = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
       this.audio.volume = 1;
+      this.applyReverbAndToneDSP();
+      this.syncSpatial8DLFO();
     } catch {
       void createdCtx?.close().catch(() => undefined);
       this.audioCtx = null;
+    }
+  }
+
+  private applyReverbAndToneDSP(): void {
+    const wet = Math.max(0, Math.min(1, this.state.reverbWet));
+    if (this.dryGainNode && this.wetGainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      this.dryGainNode.gain.setTargetAtTime(1 - wet * 0.35, now, 0.03);
+      this.wetGainNode.gain.setTargetAtTime(wet * 0.85, now, 0.03);
+    }
+    if (this.toneFilterNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      if (this.state.toneFilterMode === 'underwater') {
+        this.toneFilterNode.type = 'lowpass';
+        this.toneFilterNode.frequency.setTargetAtTime(540, now, 0.04);
+        this.toneFilterNode.Q.setTargetAtTime(1.4, now, 0.04);
+      } else if (this.state.toneFilterMode === 'lofi') {
+        this.toneFilterNode.type = 'bandpass';
+        this.toneFilterNode.frequency.setTargetAtTime(1350, now, 0.04);
+        this.toneFilterNode.Q.setTargetAtTime(0.65, now, 0.04);
+      } else {
+        this.toneFilterNode.type = 'allpass';
+        this.toneFilterNode.frequency.setTargetAtTime(20000, now, 0.04);
+        this.toneFilterNode.Q.setTargetAtTime(0.7, now, 0.04);
+      }
+    }
+  }
+
+  private syncSpatial8DLFO(): void {
+    if (this.spatialLfoHandle !== null) {
+      window.clearInterval(this.spatialLfoHandle);
+      this.spatialLfoHandle = null;
+    }
+    if (!this.state.spatial8DEnabled) {
+      if (this.pannerNode && this.audioCtx) {
+        this.pannerNode.pan.setTargetAtTime(0, this.audioCtx.currentTime, 0.08);
+      }
+      return;
+    }
+    if (!this.state.isPlaying || this.audio.paused) {
+      return;
+    }
+    // Smooth 360-degree L<->R sinusoidal orbit (~6.2s per full revolution)
+    this.spatialLfoHandle = window.setInterval(() => {
+      if (!this.pannerNode || !this.audioCtx || !this.state.isPlaying || this.audio.paused) return;
+      this.spatialPhase = (this.spatialPhase + 0.05) % (Math.PI * 2);
+      const pan = Math.sin(this.spatialPhase) * 0.88;
+      this.pannerNode.pan.setTargetAtTime(pan, this.audioCtx.currentTime, 0.045);
+    }, 50);
+  }
+
+  private startPlaybackClock(): void {
+    if (this.playbackClockHandle !== null) return;
+    this.playbackClockHandle = window.setInterval(() => {
+      if (this.state.isSeeking || !this.state.isPlaying || this.audio.paused) return;
+      const ct = this.audio.currentTime || 0;
+      if (Math.abs(ct - this.state.currentTime) >= 0.04) {
+        this.emit({ currentTime: ct });
+      }
+    }, 60);
+  }
+
+  private stopPlaybackClock(): void {
+    if (this.playbackClockHandle !== null) {
+      window.clearInterval(this.playbackClockHandle);
+      this.playbackClockHandle = null;
     }
   }
 
@@ -513,13 +650,31 @@ export class AuroraAudioEngine {
     this.addAudioListener('play', () => {
       this.lastTickTimestamp = Date.now();
       this.emit({ isPlaying: true, playbackError: null });
+      this.startPlaybackClock();
+      this.syncSpatial8DLFO();
       this.broadcastSyncIfHost();
     });
 
     this.addAudioListener('pause', () => {
       this.lastTickTimestamp = 0;
+      this.cancelPendingCrossfade(false);
+      this.seekResumePlaying = false;
+      this.stopPlaybackClock();
       this.emit({ isPlaying: false });
+      this.syncSpatial8DLFO();
       this.broadcastSyncIfHost();
+    });
+
+    this.addAudioListener('seeked', () => {
+      const shouldResumeAfterSeek = this.seekResumePlaying;
+      this.seekResumePlaying = false;
+      if (shouldResumeAfterSeek && this.audio.paused) {
+        this.ensureAudioGraph();
+        this.safePlayAudio();
+      }
+      if (!this.state.isSeeking) {
+        this.emit({ currentTime: this.audio.currentTime || this.state.currentTime });
+      }
     });
 
     this.addAudioListener('ended', () => {
@@ -575,6 +730,11 @@ export class AuroraAudioEngine {
 
   public dispose(): void {
     this.cancelPendingCrossfade(false);
+    this.stopPlaybackClock();
+    if (this.spatialLfoHandle !== null) {
+      window.clearInterval(this.spatialLfoHandle);
+      this.spatialLfoHandle = null;
+    }
     this.unsubMediaKey?.();
     this.unsubSyncState?.();
     this.unsubRemoteSync?.();
@@ -846,12 +1006,13 @@ export class AuroraAudioEngine {
     void this.preloadNextTrack();
   }
 
-  private async loadAndStartTrack(track: Track, forceRefresh = false): Promise<void> {
+  private async loadAndStartTrack(track: Track, forceRefresh = false, initialSeekSeconds: number | null = null): Promise<void> {
     this.cancelPendingCrossfade(false);
     const gen = ++this.playGeneration;
     this.sponsorSegments = [];
     this.skippedSegmentKeys.clear();
-    this.pendingSeekSeconds = null;
+    this.seekResumePlaying = false;
+    this.pendingSeekSeconds = initialSeekSeconds;
     this.recordHistoryEntry(track);
     this.updateMediaSessionMetadata(track);
 
@@ -866,7 +1027,16 @@ export class AuroraAudioEngine {
       return;
     }
 
-    this.emit({ isLoadingStream: true, playbackError: null });
+    // Halt previous track immediately so stale timeupdate / ended / seek events cannot corrupt new track
+    try {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    } catch {
+      // ignore
+    }
+
+    this.emit({ isLoadingStream: true, isPlaying: false, playbackError: null });
     void this.fetchLyricsAndSponsorBlock(track, gen);
 
     try {
@@ -938,14 +1108,21 @@ export class AuroraAudioEngine {
     if (!next) return;
     const existing = this.preloadedStreams.get(next.id);
     if (existing && existing.expiresAt > Date.now()) return;
+    const requestedQuality = this.state.quality;
     try {
-      const info = await api.yt.resolveStream(next.id, this.state.quality, false);
+      const info = await api.yt.resolveStream(next.id, requestedQuality, false);
+      if (this.state.quality !== requestedQuality) return;
       this.preloadedStreams.set(next.id, {
         streamUrl: info.streamUrl,
         durationSeconds: info.durationSeconds,
         badge: info.badge,
         expiresAt: Date.now() + STREAM_PRELOAD_TTL_MS,
       });
+      while (this.preloadedStreams.size > 30) {
+        const oldest = this.preloadedStreams.keys().next().value;
+        if (oldest) this.preloadedStreams.delete(oldest);
+        else break;
+      }
     } catch {
       // Non-critical prefetch failure
     }
@@ -962,7 +1139,7 @@ export class AuroraAudioEngine {
       ]);
       if (gen !== this.playGeneration) return;
       this.sponsorSegments = Array.isArray(segments) ? segments : [];
-      const parsedLyrics = buildTrackLyrics(rawLyrics);
+      const parsedLyrics = buildTrackLyrics(rawLyrics, track.durationSeconds);
       this.emit({ lyrics: parsedLyrics, isLoadingLyrics: false });
     } catch {
       if (gen === this.playGeneration) {
@@ -1046,32 +1223,51 @@ export class AuroraAudioEngine {
     });
   }
 
-  public commitSeek(targetSeconds: number): void {
+  public commitSeek(targetSeconds: number, forcePlay = false): void {
     this.cancelPendingCrossfade(true);
     const maxDur =
       Number.isFinite(this.audio.duration) && this.audio.duration > 0
         ? this.audio.duration
-        : this.state.duration || 0;
-    const clamped = Math.max(0, Math.min(Math.max(0, maxDur - 0.25), targetSeconds));
-    const shouldResume = this.seekResumePlaying || this.state.isPlaying;
-    this.seekResumePlaying = false;
+        : this.state.duration || this.state.currentTrack?.durationSeconds || 0;
+    const clamped = Math.max(0, Math.min(Math.max(0, maxDur - 0.2), targetSeconds));
+    const shouldResume = forcePlay || this.seekResumePlaying || this.state.isPlaying;
+    this.seekResumePlaying = shouldResume;
     this.emit({ isSeeking: false, currentTime: clamped });
 
-    if (!window.auroraAPI) return;
+    if (!window.auroraAPI) {
+      if (forcePlay) this.emit({ isPlaying: true });
+      return;
+    }
+    if (!this.audio.src) {
+      if (this.state.currentTrack) {
+        void this.loadAndStartTrack(this.state.currentTrack, false, clamped);
+      }
+      return;
+    }
     if (this.audio.readyState < 1) {
       this.pendingSeekSeconds = clamped;
+      if (shouldResume) {
+        this.ensureAudioGraph();
+        this.safePlayAudio();
+      }
       return;
     }
     try {
       this.audio.currentTime = clamped;
-      if (shouldResume && this.audio.paused) {
+      if (shouldResume) {
         this.ensureAudioGraph();
-        this.safePlayAudio();
+        if (this.audio.paused) {
+          this.safePlayAudio();
+        }
       }
       this.broadcastSyncIfHost();
     } catch {
       this.pendingSeekSeconds = clamped;
     }
+  }
+
+  public seekAndPlay(targetSeconds: number): void {
+    this.commitSeek(targetSeconds, true);
   }
 
   public async nextTrack(fromAutoAdvance = false): Promise<void> {
@@ -1323,6 +1519,60 @@ export class AuroraAudioEngine {
 
   public setCrossfadeSeconds(seconds: number): void {
     this.emit({ crossfadeSeconds: Math.max(0, Math.min(8, Math.round(seconds))) });
+    this.persistPrefs();
+  }
+
+  public applyAudioEffectTemplate(templateId: AudioEffectTemplateId): void {
+    const tpl = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === templateId) ?? AUDIO_EFFECT_TEMPLATES[0];
+    this.ensureAudioGraph();
+    const bands: [number, number, number, number, number] = [...tpl.bands];
+    const moodMatch: PlaybackMoodPresetId =
+      tpl.rate <= 0.80
+        ? 'ultraSlowed'
+        : tpl.rate <= 0.90
+          ? 'slowed'
+          : tpl.rate >= 1.22
+            ? 'nightcore'
+            : tpl.rate >= 1.12
+              ? 'spedUp'
+              : 'normal';
+    this.emit({
+      effectTemplate: tpl.id,
+      eqPreset: tpl.eqPreset,
+      eqBands: bands,
+      moodPreset: moodMatch,
+      playbackRate: tpl.rate,
+      pitchShiftWithSpeed: tpl.pitchShift,
+      spatial8DEnabled: tpl.spatial8D,
+      reverbWet: tpl.reverbWet,
+      toneFilterMode: tpl.toneFilter,
+    });
+    this.applyEQBands(bands);
+    this.applyPlaybackSpeedAndPitch();
+    this.applyReverbAndToneDSP();
+    this.syncSpatial8DLFO();
+    this.persistPrefs();
+  }
+
+  public setSpatial8D(enabled: boolean): void {
+    this.ensureAudioGraph();
+    this.emit({ spatial8DEnabled: enabled });
+    this.syncSpatial8DLFO();
+    this.persistPrefs();
+  }
+
+  public setReverbWet(amount: number): void {
+    this.ensureAudioGraph();
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount) ? amount : 0));
+    this.emit({ reverbWet: clamped });
+    this.applyReverbAndToneDSP();
+    this.persistPrefs();
+  }
+
+  public setToneFilterMode(mode: AudioToneFilterMode): void {
+    this.ensureAudioGraph();
+    this.emit({ toneFilterMode: mode });
+    this.applyReverbAndToneDSP();
     this.persistPrefs();
   }
 

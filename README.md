@@ -1,6 +1,6 @@
-# Aurora Music — Windows Desktop (`v1.0.1`)
+# Aurora Music — Windows Desktop (`v1.1.0`)
 
-**Aurora** untuk Windows adalah pemutar musik desktop **bebas iklan** bergaya native obsidian yang selaras dengan **Aurora iOS** dan **Aurora Android** (skema rilis serentak SemVer `v1.0.1`).
+**Aurora** untuk Windows adalah pemutar musik desktop **bebas iklan** bergaya native obsidian yang selaras dengan **Aurora iOS** dan **Aurora Android** (skema rilis serentak SemVer `v1.1.0`).
 
 ## Fitur Utama
 - **Antarmuka Obsidian Selaras Aurora iOS**: Titlebar frameless dengan pencarian cepat (`/`), sidebar 4 tab (`Beranda`, `Cari`, `Pustaka`, `Kamu`), PlayerBar native solid di bawah, panel samping on-demand (`Lirik` | `Chord` | `Antrean` | `Dengar Bersama`), dan Pemutar Penuh (`F`).

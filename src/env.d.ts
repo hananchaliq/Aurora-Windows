@@ -18,6 +18,7 @@ import type {
 export interface RawLyricsPayload {
   syncedLrc?: string;
   plainLyrics?: string;
+  lrcDurationSeconds?: number;
   source: string;
 }
 

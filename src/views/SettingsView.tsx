@@ -47,11 +47,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <div className="rounded-[18px] ios-card overflow-hidden divide-y divide-white/[0.08]">
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <span className="text-white">Versi Aurora</span>
-            <span className="font-mono-num text-white/55">1.0.1</span>
+            <span className="font-mono-num text-white/55">1.1.0</span>
           </div>
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <span className="text-white">Audio Engine</span>
-            <span className="text-white/55">WebAudio 5-Band DSP</span>
+            <span className="text-white/55">WebAudio 5-Band + 8D Spatial &amp; Reverb DSP</span>
           </div>
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <div>
@@ -70,18 +70,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* Keyboard Shortcuts grouped rows */}
+      {/* YouTube Music Desktop Keyboard Shortcuts */}
       <div className="space-y-2">
-        <div className="px-1 text-[12.5px] font-semibold text-white/60">Pintasan Keyboard</div>
+        <div className="px-1 text-[12.5px] font-semibold text-white/60">
+          Pintasan Keyboard (Standar YouTube Music)
+        </div>
         <div className="rounded-[18px] ios-card overflow-hidden divide-y divide-white/[0.08]">
           {[
-            ['Putar / Jeda', 'Spasi'],
-            ['Pencarian cepat', '/'],
+            ['Putar / Jeda', 'Spasi / K / ;'],
+            ['Lagu Berikutnya (Skip)', 'Shift + N'],
+            ['Lagu Sebelumnya', 'Shift + P'],
+            ['Mundur / Maju 10 detik', 'J / L atau Panah Kiri / Kanan'],
+            ['Volume Naik / Turun', '+ / - atau Panah Atas / Bawah'],
+            ['Bisukan / Bunyikan Audio', 'M'],
+            ['Ganti Mode Acak (Urut / Acak / Pintar)', 'S'],
+            ['Ganti Mode Ulang', 'R'],
             ['Buka Pemutar Penuh', 'F'],
-            ['Bisukan audio', 'M'],
-            ['Lompat ±10 detik', 'Panah Kiri / Kanan'],
+            ['Buka / Tutup Antrean', 'Q'],
+            ['Pencarian Cepat', '/'],
           ].map(([desc, key]) => (
-            <div key={key} className="flex items-center justify-between px-4 py-3 text-[13.5px]">
+            <div key={desc} className="flex items-center justify-between px-4 py-2.5 text-[13.5px]">
               <span className="text-white/85">{desc}</span>
               <kbd className="font-mono-num px-2.5 py-0.5 rounded-md bg-[#212229] text-[11.5px] text-white/80">
                 {key}

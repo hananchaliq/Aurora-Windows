@@ -22,10 +22,16 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
       if (
         e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
+        tag !== 'INPUT' &&
+        tag !== 'TEXTAREA' &&
+        tag !== 'SELECT' &&
+        !active?.isContentEditable
       ) {
         e.preventDefault();
         inputRef.current?.focus();

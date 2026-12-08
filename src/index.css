@@ -46,22 +46,154 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* Quiet native tactile press (no floating hover jump) */
+/* Living Spring Tactile Press (matching Aurora iOS spring curve) */
 .aurora-press {
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    opacity 150ms ease;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    opacity 180ms ease,
+    box-shadow 220ms ease;
 }
 .aurora-press:active {
-  transform: scale(0.97);
+  transform: scale(0.955);
 }
 
 /* Clean Aurora iOS card surface */
 .ios-card {
   background-color: var(--aurora-card);
   border: 1px solid var(--aurora-hairline);
+}
+
+/* Living Blurred Album Backdrop Animation */
+@keyframes aurora-ambient-drift {
+  0% {
+    transform: scale(1.18) translate3d(0%, 0%, 0) rotate(0deg);
+  }
+  33% {
+    transform: scale(1.26) translate3d(2.5%, -2%, 0) rotate(1.2deg);
+  }
+  66% {
+    transform: scale(1.22) translate3d(-2%, 2.5%, 0) rotate(-1.1deg);
+  }
+  100% {
+    transform: scale(1.18) translate3d(0%, 0%, 0) rotate(0deg);
+  }
+}
+
+.aurora-ambient-living {
+  animation: aurora-ambient-drift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-ambient-paused {
+  transform: scale(1.14);
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Living Scrubber Luminous Shimmer */
+@keyframes aurora-shimmer-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.aurora-scrubber-fill-live {
+  background: linear-gradient(90deg, #ffffff 0%, #c8f3ff 35%, #6bdcff 65%, #ffffff 100%);
+  background-size: 200% 100%;
+  animation: aurora-shimmer-flow 2.8s linear infinite;
+}
+
+/* Live Bouncing Equalizer Bars */
+@keyframes aurora-eq-bar-1 {
+  0%, 100% { height: 4px; }
+  45% { height: 13px; }
+  75% { height: 7px; }
+}
+@keyframes aurora-eq-bar-2 {
+  0%, 100% { height: 12px; }
+  35% { height: 5px; }
+  70% { height: 14px; }
+}
+@keyframes aurora-eq-bar-3 {
+  0%, 100% { height: 6px; }
+  50% { height: 12px; }
+  80% { height: 4px; }
+}
+
+.aurora-eq-1 { animation: aurora-eq-bar-1 0.68s ease-in-out infinite; }
+.aurora-eq-2 { animation: aurora-eq-bar-2 0.54s ease-in-out infinite; }
+.aurora-eq-3 { animation: aurora-eq-bar-3 0.76s ease-in-out infinite; }
+
+/* Heart Double-Tap Burst Animation */
+@keyframes aurora-heart-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) translateY(8px);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.18) translateY(-4px);
+  }
+  65% {
+    opacity: 0.95;
+    transform: scale(1.0) translateY(-10px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38) translateY(-28px);
+  }
+}
+
+.aurora-heart-burst {
+  animation: aurora-heart-burst 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Spring Entrance Animations (iOS Motion Parity — 100% opaque slide so underlying view never ghosts through) */
+@keyframes aurora-modal-enter {
+  0% {
+    transform: translateY(40px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes aurora-panel-slide {
+  0% {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes aurora-view-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aurora-modal-enter {
+  animation: aurora-modal-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.aurora-panel-slide {
+  animation: aurora-panel-slide 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.aurora-view-enter {
+  animation: aurora-view-fade 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Custom minimal dark scrollbar */
@@ -102,7 +234,16 @@ input[type='range'].aurora-slider::-webkit-slider-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora-press {
-    transition: none;
+  .aurora-press,
+  .aurora-ambient-living,
+  .aurora-scrubber-fill-live,
+  .aurora-eq-1,
+  .aurora-eq-2,
+  .aurora-eq-3,
+  .aurora-modal-enter,
+  .aurora-panel-slide,
+  .aurora-view-enter {
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -24,22 +24,50 @@ export function parseLRC(raw: string): LyricLine[] {
   return entries.map((e, idx) => ({ id: idx, timeSeconds: e.time, text: e.text }));
 }
 
-export function buildTrackLyrics(payload: { syncedLrc?: string; plainLyrics?: string; source: string } | null): TrackLyrics | null {
+export function buildTrackLyrics(
+  payload: { syncedLrc?: string; plainLyrics?: string; lrcDurationSeconds?: number; source: string } | null,
+  trackDurationSeconds = 0
+): TrackLyrics | null {
   if (!payload) return null;
   if (payload.syncedLrc) {
     const parsed = parseLRC(payload.syncedLrc);
     if (parsed.length > 0) {
-      return { lines: parsed, isSynced: true, source: payload.source };
+      // Auto-scale timestamps for Slowed / Sped Up YouTube uploads whose duration differs significantly from original
+      const refDur = payload.lrcDurationSeconds || 0;
+      let finalLines = parsed;
+      if (refDur > 20 && trackDurationSeconds > 20) {
+        const ratio = trackDurationSeconds / refDur;
+        if (Math.abs(ratio - 1) >= 0.12 && ratio >= 0.55 && ratio <= 1.85) {
+          finalLines = parsed.map((line) => ({
+            ...line,
+            timeSeconds: line.timeSeconds !== null ? Number((line.timeSeconds * ratio).toFixed(2)) : null,
+          }));
+        }
+      }
+      return { lines: finalLines, isSynced: true, source: payload.source };
     }
   }
   if (payload.plainLyrics) {
-    const lines: LyricLine[] = payload.plainLyrics
+    const rawLines = payload.plainLyrics
       .split(/\r?\n/)
       .map((t) => t.trim())
-      .filter(Boolean)
-      .map((text, idx) => ({ id: idx, timeSeconds: null, text }));
-    if (lines.length > 0) {
-      return { lines, isSynced: false, source: payload.source };
+      .filter(Boolean);
+    if (rawLines.length > 0) {
+      // Synthesize smooth proportional timestamps so plain lyrics ALSO stay alive, scroll, and seek on click!
+      const effectiveDur = trackDurationSeconds > 15 ? trackDurationSeconds : Math.max(120, rawLines.length * 4.2);
+      const startOffset = Math.min(12, effectiveDur * 0.06);
+      const endOffset = Math.max(startOffset + 10, effectiveDur * 0.93);
+      const span = endOffset - startOffset;
+      const lines: LyricLine[] = rawLines.map((text, idx) => ({
+        id: idx,
+        timeSeconds: Number((startOffset + (idx / Math.max(1, rawLines.length)) * span).toFixed(2)),
+        text,
+      }));
+      return {
+        lines,
+        isSynced: true,
+        source: `${payload.source} • Sinkron Otomatis`,
+      };
     }
   }
   return null;
@@ -49,7 +77,7 @@ export function findActiveLyricIndex(lines: LyricLine[], currentTimeSeconds: num
   let active = -1;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].timeSeconds;
-    if (t !== null && t <= currentTimeSeconds + 0.25) {
+    if (t !== null && t <= currentTimeSeconds + 0.22) {
       active = i;
     }
   }

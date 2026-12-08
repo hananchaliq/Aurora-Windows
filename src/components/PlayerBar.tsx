@@ -313,21 +313,29 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               {hoverSeek && (
                 <div
                   style={{ left: `${hoverSeek.xPct}%` }}
-                  className="absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#18191e] border border-white/15 font-mono-num text-[10px] text-white pointer-events-none"
+                  className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-full bg-white text-black font-mono-num text-[10.5px] font-bold shadow-md pointer-events-none"
                 >
                   {formatDuration(hoverSeek.sec)}
                 </div>
               )}
-              <div className="w-full h-[4px] rounded-full bg-white/[0.18] overflow-hidden">
+              <div
+                className={`w-full rounded-full bg-white/[0.18] overflow-hidden transition-all duration-150 ${
+                  isDraggingBar ? 'h-[7px]' : 'h-[4px] group-hover:h-[6px]'
+                }`}
+              >
                 <div
                   style={{ width: `${progressPct}%` }}
-                  className="h-full rounded-full bg-gradient-to-r from-white to-[#6bdcff]"
+                  className={`h-full rounded-full ${
+                    isPlaying
+                      ? 'aurora-scrubber-fill-live shadow-[0_0_12px_rgba(107,220,255,0.55)]'
+                      : 'bg-gradient-to-r from-white to-[#6bdcff]'
+                  }`}
                 />
               </div>
               <div
                 style={{ left: `${progressPct}%` }}
-                className={`absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white transition-transform ${
-                  isDraggingBar ? 'scale-110' : 'scale-0 group-hover:scale-100'
+                className={`absolute -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-[0_0_12px_rgba(107,220,255,0.85)] transition-transform ${
+                  isDraggingBar ? 'scale-[1.15]' : 'scale-0 group-hover:scale-100'
                 }`}
               />
             </div>

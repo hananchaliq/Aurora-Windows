@@ -64,7 +64,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Desktop keyboard shortcuts
+  // Full YouTube Music Desktop keyboard shortcuts (Windows-native)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -87,26 +87,64 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (e.code === 'Space') {
+      const key = e.key.toLowerCase();
+      const snapshot = auroraEngine.getSnapshot();
+
+      // YouTube Music: Shift + N (Next) / Shift + P (Previous)
+      if (e.shiftKey && key === 'n') {
+        if (e.repeat) return;
+        e.preventDefault();
+        void auroraEngine.nextTrack();
+        return;
+      }
+      if (e.shiftKey && key === 'p') {
+        if (e.repeat) return;
+        e.preventDefault();
+        void auroraEngine.previousTrack();
+        return;
+      }
+      if (e.shiftKey && key !== '+') return;
+
+      if (e.code === 'Space' || key === 'k' || e.key === ';') {
+        if (e.repeat) return;
         e.preventDefault();
         auroraEngine.togglePlayPause();
-      } else if (e.key === 'f' || e.key === 'F') {
-        if (auroraEngine.getSnapshot().currentTrack) {
+      } else if (key === 'j' || e.key === 'ArrowLeft') {
+        if (!snapshot.currentTrack) return;
+        e.preventDefault();
+        auroraEngine.commitSeek(Math.max(0, snapshot.currentTime - 10));
+      } else if (key === 'l' || e.key === 'ArrowRight') {
+        if (!snapshot.currentTrack) return;
+        e.preventDefault();
+        auroraEngine.commitSeek(snapshot.currentTime + 10);
+      } else if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        auroraEngine.setVolume(Math.min(1, snapshot.volume + 0.05));
+      } else if (e.key === 'ArrowDown' || e.key === '-') {
+        e.preventDefault();
+        auroraEngine.setVolume(Math.max(0, snapshot.volume - 0.05));
+      } else if (key === 'm') {
+        if (e.repeat) return;
+        auroraEngine.toggleMute();
+      } else if (key === 's') {
+        if (e.repeat) return;
+        auroraEngine.cycleShuffleMode();
+      } else if (key === 'r') {
+        if (e.repeat) return;
+        auroraEngine.cycleRepeatMode();
+      } else if (key === 'f') {
+        if (e.repeat) return;
+        if (snapshot.currentTrack) {
           setFullPlayerOpen((prev) => !prev);
         }
-      } else if (e.key === 'm' || e.key === 'M') {
-        auroraEngine.toggleMute();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        auroraEngine.commitSeek(auroraEngine.getSnapshot().currentTime + 10);
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        auroraEngine.commitSeek(Math.max(0, auroraEngine.getSnapshot().currentTime - 10));
+      } else if (key === 'q') {
+        if (e.repeat || fullPlayerOpen) return;
+        handleOpenPanelTab('queue');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [spotifyModalOpen]);
+  }, [spotifyModalOpen, fullPlayerOpen, rightPanelOpen, rightPanelTab]);
 
   const likedIds = useMemo(() => new Set(snap.likedTracks.map((t) => t.id)), [snap.likedTracks]);
   const offlineIds = useMemo(() => new Set(snap.offlineTracks.map((r) => r.id)), [snap.offlineTracks]);
@@ -194,7 +232,7 @@ export const App: React.FC = () => {
           }}
         />
 
-        <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#050508]">
+        <main key={activeView} className="aurora-view-enter flex-1 min-w-0 h-full overflow-y-auto bg-[#050508]">
           {activeView === 'beranda' && (
             <HomeView
               shelves={snap.homeShelves}
@@ -308,6 +346,10 @@ export const App: React.FC = () => {
 
           {activeView === 'audiofx' && (
             <AudioFXView
+              effectTemplate={snap.effectTemplate}
+              spatial8DEnabled={snap.spatial8DEnabled}
+              reverbWet={snap.reverbWet}
+              toneFilterMode={snap.toneFilterMode}
               eqPreset={snap.eqPreset}
               eqBands={snap.eqBands}
               moodPreset={snap.moodPreset}
@@ -318,6 +360,10 @@ export const App: React.FC = () => {
               sponsorBlockEnabled={snap.sponsorBlockEnabled}
               quality={snap.quality}
               onBack={() => setActiveView('kamu')}
+              onSelectEffectTemplate={(id) => auroraEngine.applyAudioEffectTemplate(id)}
+              onToggleSpatial8D={(e) => auroraEngine.setSpatial8D(e)}
+              onChangeReverbWet={(w) => auroraEngine.setReverbWet(w)}
+              onChangeToneFilter={(m) => auroraEngine.setToneFilterMode(m)}
               onSelectEQPreset={(p) => auroraEngine.setEQPreset(p)}
               onChangeEQBand={(i, db) => auroraEngine.setEQBand(i, db)}
               onSelectMood={(m) => auroraEngine.setMoodPreset(m)}
@@ -359,7 +405,7 @@ export const App: React.FC = () => {
             translatedLines={snap.translatedLines}
             isTranslatingLyrics={snap.isTranslatingLyrics}
             onTranslateChange={(lang) => void auroraEngine.setLyricsTranslation(lang)}
-            onSeekTo={(sec) => auroraEngine.commitSeek(sec)}
+            onSeekTo={(sec) => auroraEngine.seekAndPlay(sec)}
             queue={snap.queue}
             currentIndex={snap.currentIndex}
             smartInjectedIDs={smartInjectedIDs}
@@ -445,6 +491,7 @@ export const App: React.FC = () => {
           onCycleRepeat={() => auroraEngine.cycleRepeatMode()}
           onBeginSeek={(sec) => auroraEngine.beginSeek(sec)}
           onSeekTo={(sec) => auroraEngine.commitSeek(sec)}
+          onSeekAndPlay={(sec) => auroraEngine.seekAndPlay(sec)}
           onTranslateChange={(lang) => void auroraEngine.setLyricsTranslation(lang)}
           onDownloadOffline={() => {
             if (snap.currentTrack) void auroraEngine.downloadOffline(snap.currentTrack);

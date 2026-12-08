@@ -11,9 +11,10 @@ import {
   recommendedEasySetting,
   transposeChord,
 } from '../src/core/guitarChordService';
-import { findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
+import { buildTrackLyrics, findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
 import { normalizeFragmentedMP4Buffer } from '../electron/services/mp4Normalizer';
 import {
+  AUDIO_EFFECT_TEMPLATES,
   EQ_PRESETS,
   MOOD_PRESETS,
   formatDuration,
@@ -53,7 +54,35 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
   return moov;
 }
 
-describe('Aurora Windows v1.0.1 Core Engine Tests', () => {
+describe('Aurora Windows v1.1.0 Core Engine Tests', () => {
+  it('provides 12 Auralys audio effect templates including 8D Audio and Slowed + Reverb', () => {
+    expect(AUDIO_EFFECT_TEMPLATES.length).toBeGreaterThanOrEqual(12);
+    const eightD = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'audio8d');
+    const slowedRev = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'slowedReverb');
+    expect(eightD?.spatial8D).toBe(true);
+    expect(slowedRev?.rate).toBeLessThan(0.9);
+    expect(slowedRev?.reverbWet).toBeGreaterThan(0.4);
+  });
+
+  it('auto-syncs plain lyrics with proportional timestamps and scales slowed LRC durations', () => {
+    const plain = buildTrackLyrics(
+      { plainLyrics: 'Baris satu\nBaris dua\nBaris tiga\nBaris empat', source: 'LRCLIB' },
+      200
+    );
+    expect(plain?.isSynced).toBe(true);
+    expect(plain?.lines.every((l) => l.timeSeconds !== null)).toBe(true);
+
+    const slowed = buildTrackLyrics(
+      {
+        syncedLrc: '[00:10.00]Satu\n[00:20.00]Dua',
+        lrcDurationSeconds: 180,
+        source: 'LRCLIB Synced',
+      },
+      216
+    );
+    expect(slowed?.lines[0]?.timeSeconds).toBeCloseTo(12.0, 1);
+  });
+
   it('upgrades artwork URLs cleanly and provides complete EQ & Mood presets', () => {
     expect(
       upgradeArtworkURL('https://lh3.googleusercontent.com/abc=w120-h120-l90-rj', 'x')

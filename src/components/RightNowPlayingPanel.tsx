@@ -22,6 +22,7 @@ import {
   transposeChord,
 } from '../core/guitarChordService';
 import { findActiveLyricIndex } from '../core/lrcParser';
+import { KaraokeLineText } from './KaraokeLineText';
 
 interface RightNowPlayingPanelProps {
   activeTab: RightPanelTab;
@@ -183,7 +184,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   ];
 
   return (
-    <aside className="w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden">
+    <aside className="aurora-panel-slide w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden">
       {/* Clean iOS segmented switcher */}
       <div className="px-3.5 py-3 border-b border-white/[0.06] flex items-center gap-2">
         <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#18191e]">
@@ -245,26 +246,35 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               lyrics.lines.map((line, idx) => {
                 const isActive = idx === activeLyricIdx;
                 const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 4;
                 const translated = translatedLines?.[idx];
+                const fallbackDur = currentTrack?.durationSeconds || 210;
+                const startTime =
+                  line.timeSeconds ??
+                  (fallbackDur * 0.06 + (idx / Math.max(1, lyrics.lines.length)) * (fallbackDur * 0.87));
+                const nextTime =
+                  lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
                 return (
                   <button
                     key={line.id}
                     ref={isActive ? activeLyricRef : undefined}
                     type="button"
-                    onClick={() => {
-                      if (line.timeSeconds !== null) onSeekTo(line.timeSeconds);
-                    }}
-                    className={`w-full text-left rounded-[12px] px-2.5 py-2 transition-colors ${
-                      isActive ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
-                    }`}
+                    onClick={() => onSeekTo(startTime)}
+                    className={`group aurora-press w-full text-left rounded-[12px] px-3 py-2 transition-all duration-[250ms] ${
+                      isActive
+                        ? 'bg-[#18191e] border border-white/[0.08] scale-[1.015] origin-left'
+                        : 'hover:bg-white/[0.05]'
+                    } ${isDistant && !isActive ? 'blur-[0.5px] opacity-75 hover:blur-0 hover:opacity-100' : ''}`}
                   >
-                    <p
-                      className={`text-[15px] leading-snug font-semibold ${
-                        isActive ? 'text-white' : isPast ? 'text-white/40' : 'text-white/65'
-                      }`}
-                    >
-                      {line.text}
-                    </p>
+                    <KaraokeLineText
+                      text={line.text}
+                      lineStart={startTime}
+                      lineEnd={nextTime}
+                      currentTime={currentTime}
+                      isActive={isActive}
+                      isPast={isPast}
+                      size="md"
+                    />
                     {translateLang !== 'off' && (
                       <p className="mt-1 text-[12px] text-[#6bdcff]">
                         {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}

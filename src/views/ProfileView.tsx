@@ -235,7 +235,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     {
       icon: <ImageIcon className="w-[18px] h-[18px]" />,
       title: 'Poster & Story Studio',
-      badge: '8 template',
+      badge: '12 template',
       onClick: () => onNavigate('poster'),
     },
     {

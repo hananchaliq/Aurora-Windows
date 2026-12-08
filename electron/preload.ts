@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
-  version: '1.0.1',
+  version: '1.1.0',
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
@@ -69,7 +69,7 @@ const api = {
       trackTitle: string;
       clipStartSeconds: number;
       clipDurationSeconds: number;
-      aspect?: '9x16' | '4x5';
+      aspect?: '9x16' | '4x5' | '1x1';
     }) => ipcRenderer.invoke('poster:exportMP4', params),
   },
   onMediaKey: (cb: (action: string) => void) => {
