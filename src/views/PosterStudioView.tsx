@@ -32,9 +32,12 @@ import {
 } from '../types/music';
 import {
   buildDefaultDepthPlacements,
+  clearDepthPosterCaches,
   getCanvasDimensions,
   renderDepthCollagePoster,
 } from '../core/depthPosterRenderer';
+import auroraWatermarkUrl from '../assets/aurora_watermark.png';
+import auroraCardIconUrl from '../assets/aurora_card_icon.png';
 import {
   CARD_THEMES,
   LEGACY_TEMPLATES,
@@ -116,6 +119,22 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [emojis, setEmojis] = useState<PosterEmojiSticker[]>([]);
   const [artworkMap, setArtworkMap] = useState<Map<string, HTMLImageElement>>(() => new Map());
+  const [watermarkImg, setWatermarkImg] = useState<HTMLImageElement | null>(null);
+  const [cardIconImg, setCardIconImg] = useState<HTMLImageElement | null>(null);
+
+  // Load real glossy Aurora brand PNG assets once on mount & release offscreen GPU caches on unmount
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([loadImage(auroraWatermarkUrl), loadImage(auroraCardIconUrl)]).then(([wm, icon]) => {
+      if (cancelled) return;
+      if (wm) setWatermarkImg(wm);
+      if (icon) setCardIconImg(icon);
+    });
+    return () => {
+      cancelled = true;
+      clearDepthPosterCaches();
+    };
+  }, []);
 
   // 3D Tilt & Liquid Glass controls
   const [liquidIntensity, setLiquidIntensity] = useState(0.76);
@@ -239,7 +258,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     };
   }, [customPhoto]);
 
-  // Live Photo 60fps preview animation loop
+  // Live Photo 30fps preview animation loop (pauses cleanly when tab/window is hidden -> 0% idle GPU!)
   useEffect(() => {
     if (!livePhotoPreview || template !== 'depthCollage') {
       setAnimPhase(0);
@@ -247,8 +266,12 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     }
     let raf = 0;
     const start = performance.now();
+    let lastTick = 0;
     const loop = (now: number) => {
-      setAnimPhase(((now - start) % 3400) / 3400);
+      if (!document.hidden && now - lastTick >= 32) {
+        lastTick = now;
+        setAnimPhase(((now - start) % 3200) / 3200);
+      }
       raf = window.requestAnimationFrame(loop);
     };
     raf = window.requestAnimationFrame(loop);
@@ -284,6 +307,9 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         subjectPopOut,
         showWatermark,
         animPhase,
+        isLiveMotion: livePhotoPreview,
+        watermarkImg,
+        cardIconImg,
         revealProgress,
         selectedItemId,
       });
@@ -324,6 +350,9 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     subjectPopOut,
     showWatermark,
     animPhase,
+    livePhotoPreview,
+    watermarkImg,
+    cardIconImg,
     revealProgress,
     selectedItemId,
     track,
@@ -492,7 +521,11 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   };
 
   // Render clean export canvas without selection dashed outline
-  const renderCleanExportCanvas = (phase = 0, reuseCanvas?: HTMLCanvasElement): HTMLCanvasElement => {
+  const renderCleanExportCanvas = (
+    phase = 0,
+    reuseCanvas?: HTMLCanvasElement,
+    isLive = false
+  ): HTMLCanvasElement => {
     const { W, H } = getCanvasDimensions(aspect);
     const off = reuseCanvas ?? document.createElement('canvas');
     if (off.width !== W) off.width = W;
@@ -516,6 +549,9 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         subjectPopOut,
         showWatermark,
         animPhase: phase,
+        isLiveMotion: isLive,
+        watermarkImg,
+        cardIconImg,
         revealProgress: 1,
         selectedItemId: null,
       });
@@ -545,7 +581,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
 
   const handleSavePNG = async () => {
     try {
-      const cleanCanvas = renderCleanExportCanvas(0);
+      const cleanCanvas = renderCleanExportCanvas(0, undefined, false);
       const dataUrl = cleanCanvas.toDataURL('image/png');
       const primaryTitle = cards[0]?.track.title || track?.title || 'Poster';
       const filename = `Aurora-3D-${primaryTitle.replace(/[^a-zA-Z0-9_-]/g, '_')}-${template}`;
@@ -576,12 +612,12 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
       if (template === 'depthCollage') {
         setExportStatus('Merender 72 frame Live Photo 3D + Kilau Liquid Glass...');
         const fps = 24;
-        const totalFrames = 72; // Smooth 3.0s loopable Live Photo Motion!
+        const totalFrames = 72; // Smooth 3.0s seamless cyclic loop!
         const frames: string[] = [];
         const reusableCanvas = document.createElement('canvas');
         for (let i = 0; i < totalFrames; i++) {
-          const phase = (i + 1) / totalFrames;
-          const frameCanvas = renderCleanExportCanvas(phase, reusableCanvas);
+          const phase = i / totalFrames;
+          const frameCanvas = renderCleanExportCanvas(phase, reusableCanvas, true);
           frames.push(frameCanvas.toDataURL('image/jpeg', 0.92));
           if (i % 12 === 0) {
             setExportStatus(`Merender Live Photo 3D (${Math.round(((i + 1) / totalFrames) * 100)}%)...`);

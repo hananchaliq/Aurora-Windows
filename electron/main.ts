@@ -426,7 +426,7 @@ function setupTray() {
   if (!fs.existsSync(iconPath)) return;
   const img = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
   tray = new Tray(img);
-  tray.setToolTip('Aurora Music v1.2.0');
+  tray.setToolTip('Aurora Music v1.3.0');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Buka Aurora', click: () => mainWindow?.show() },

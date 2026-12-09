@@ -55,7 +55,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <div className="rounded-[18px] ios-card overflow-hidden divide-y divide-white/[0.08]">
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <span className="text-white">Versi Aurora</span>
-            <span className="font-mono-num text-white/55">1.2.0</span>
+            <span className="font-mono-num text-white/55">1.3.0</span>
           </div>
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <span className="text-white">Audio Engine</span>

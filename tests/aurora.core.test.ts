@@ -63,7 +63,7 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
   return moov;
 }
 
-describe('Aurora Windows v1.2.0 Core Engine Tests', () => {
+describe('Aurora Windows v1.3.0 Core Engine Tests', () => {
   it('provides 12 Auralys audio effect templates including 8D Audio and Slowed + Reverb', () => {
     expect(AUDIO_EFFECT_TEMPLATES.length).toBeGreaterThanOrEqual(12);
     const eightD = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'audio8d');
