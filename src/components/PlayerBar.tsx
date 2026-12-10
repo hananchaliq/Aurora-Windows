@@ -33,6 +33,7 @@ import {
 } from '../types/music';
 import {
   AURORA_SPRINGS,
+  BeatReactiveGlow,
   LiveAudioVisualizerBars,
   MarqueeText,
   TactileBounceButton,
@@ -184,34 +185,53 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const scrubberActive = isDraggingBar || isHoveringBar;
 
   return (
-    <footer className="h-[82px] shrink-0 border-t border-white/[0.08] bg-[#0a0b10]/[0.94] backdrop-blur-2xl px-4 flex items-center z-40">
-      <div className="w-full grid grid-cols-[minmax(220px,1fr)_minmax(340px,1.55fr)_minmax(240px,1fr)] items-center gap-4">
-        {/* LEFT: Track info (exact Aurora-iOS mini-cover + live cyan EQ bars badge + MarqueeText + spring Heart) */}
+    <footer className="relative h-[82px] shrink-0 border-t border-white/[0.08] bg-[#0a0b10]/[0.94] backdrop-blur-2xl px-4 flex items-center z-40 overflow-hidden">
+      {/* Subtle beat-reactive ambient glow along player bar (0% overhead when paused) */}
+      <BeatReactiveGlow
+        isPlaying={isPlaying}
+        color="rgba(76, 201, 240, 0.22)"
+        intensity={0.55}
+        className="absolute -left-8 -top-12 w-72 h-36 rounded-full blur-3xl"
+      />
+      <div className="relative z-10 w-full grid grid-cols-[minmax(220px,1fr)_minmax(340px,1.55fr)_minmax(240px,1fr)] items-center gap-4">
+        {/* LEFT: Track info (mini-cover + real beat-reactive 4-bar waveform + iOS MarqueeText + spring Heart) */}
         <div className="flex items-center gap-3 min-w-0">
-          <TactileBounceButton
-            pressedScale={0.93}
-            hoverScale={1.04}
-            disabled={!track}
-            onClick={onOpenFullPlayer}
-            aria-label="Buka Pemutar Penuh"
-            className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#18191e] border border-white/[0.10] shrink-0 group disabled:cursor-default"
-            title="Buka Pemutar Penuh"
-          >
-            {art ? (
-              <img src={art} alt={track?.title || 'Artwork'} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-white/30 text-sm">♪</div>
-            )}
-            {/* Exact Aurora-iOS mini-player live equalizer bars badge in bottom-right of cover */}
-            {track && (
-              <div className="absolute right-1 bottom-1 px-1 py-0.5 rounded-[5px] bg-black/70 backdrop-blur-sm flex items-center justify-center group-hover:opacity-0 transition-opacity">
-                <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.2} maxHeight={10} />
+          <div className="relative shrink-0">
+            <BeatReactiveGlow
+              isPlaying={isPlaying}
+              color="rgba(107, 220, 255, 0.38)"
+              intensity={0.7}
+              className="absolute -inset-2 rounded-[14px] blur-md"
+            />
+            <TactileBounceButton
+              pressedScale={0.93}
+              hoverScale={1.04}
+              disabled={!track}
+              onClick={onOpenFullPlayer}
+              aria-label="Buka Pemutar Penuh"
+              className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#18191e] border border-white/[0.10] shrink-0 group disabled:cursor-default"
+              title="Buka Pemutar Penuh"
+            >
+              {art ? (
+                <img src={art} alt={track?.title || 'Artwork'} className="w-full h-full object-cover" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-white/30 text-sm">♪</div>
+              )}
+              {track && (
+                <div className="absolute right-1 bottom-1 px-1 py-0.5 rounded-[5px] bg-black/72 backdrop-blur-sm flex items-center justify-center group-hover:opacity-0 transition-opacity">
+                  <LiveAudioVisualizerBars
+                    isPlaying={isPlaying}
+                    barCount={4}
+                    barWidth={2}
+                    maxHeight={10}
+                  />
+                </div>
+              )}
+              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Maximize2 className="w-4 h-4 text-white" />
               </div>
-            )}
-            <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <Maximize2 className="w-4 h-4 text-white" />
-            </div>
-          </TactileBounceButton>
+            </TactileBounceButton>
+          </div>
 
           <div className="min-w-0 flex-1">
             <button
@@ -485,8 +505,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           <TactileBounceButton
             onClick={onOpenPoster}
             className="w-8 h-8 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
-            title="Poster & Story Lirik"
-            aria-label="Poster & Story Lirik"
+            title="Buat Poster 3D"
+            aria-label="Buat Poster 3D"
           >
             <ImageIcon className="w-[16px] h-[16px]" />
           </TactileBounceButton>
@@ -507,8 +527,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           <TactileBounceButton
             onClick={onOpenAudioFX}
             className="w-8 h-8 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
-            title="Ekualiser & Tempo / Pitch"
-            aria-label="Ekualiser & Tempo / Pitch"
+            title="Atur Suara & Efek"
+            aria-label="Atur Suara & Efek"
           >
             <Sliders className="w-[16px] h-[16px]" />
           </TactileBounceButton>
@@ -520,8 +540,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
                 isOffline ? 'text-[#47ebad]' : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
               }`}
-              title={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
-              aria-label={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
+              title={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
+              aria-label={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
             >
               {isDownloading ? (
                 <Loader2 className="w-[15px] h-[15px] animate-spin text-[#6bdcff]" />

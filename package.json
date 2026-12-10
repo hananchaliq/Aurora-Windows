@@ -2,8 +2,8 @@
   "name": "aurora-windows",
   "productName": "Aurora",
   "author": "Aurora Music",
-  "version": "1.4.0",
-  "description": "Aurora Music v1.4.0 for Windows — Apple-Grade Desktop Music Player, Bundled FFmpeg Export, System Tray, Win11 SMTC, 3D Depth AI Poster Studio, 3-Device Sync & Strict Synced Lyrics",
+  "version": "1.5.0",
+  "description": "Aurora Music v1.5.0 for Windows — Apple-Grade Desktop Music Player, Live Photo 3D v2, AURORA_SYNC_V2 Cross-OS Sync, Dual-Source YT Music + Spotify Catalog, Zero-Gap Cross-OS Listen Together & Auto-Update",
   "main": "dist-electron/main.js",
   "private": true,
   "scripts": {

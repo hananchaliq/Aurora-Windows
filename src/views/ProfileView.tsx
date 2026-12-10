@@ -288,7 +288,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     {
       icon: <Users className="w-[18px] h-[18px]" />,
       title: 'Dengar Bersama',
-      badge: 'Wi-Fi LAN',
+      badge: 'Lintas OS',
       onClick: onOpenSyncPanel,
     },
     {

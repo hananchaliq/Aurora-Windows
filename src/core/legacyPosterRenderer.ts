@@ -85,7 +85,8 @@ export interface LegacyPosterRenderOptions {
   progressRatio: number;
   showControls: boolean;
   showHeart: boolean;
-  showWatermark: boolean;
+  /** @deprecated Watermark is always rendered permanently in Aurora v1.5.0 */
+  showWatermark?: boolean;
   depthCutout: boolean;
 }
 
@@ -716,11 +717,10 @@ export function renderLegacyPoster(
     ctx.fillText(activeQuote.slice(0, 46), W / 2, H * 0.855, W - 120);
   }
 
-  if (opts.showWatermark) {
-    const wmSize = aspect === '1x1' ? 76 : 90;
-    const wmX = aspect === '1x1' ? W - 96 : W - 126;
-    const wmY = aspect === '1x1' ? H - 64 : H - 96;
-    drawAuroraTransparentIcon(ctx, wmX, wmY, wmSize, 0.9, false);
-  }
+  // Permanent unremovable Aurora watermark on all legacy templates too
+  const wmSize = aspect === '1x1' ? 76 : 90;
+  const wmX = aspect === '1x1' ? W - 96 : W - 126;
+  const wmY = aspect === '1x1' ? H - 64 : H - 96;
+  drawAuroraTransparentIcon(ctx, wmX, wmY, wmSize, 0.9, false);
   ctx.restore();
 }

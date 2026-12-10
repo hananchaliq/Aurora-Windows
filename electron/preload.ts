@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
-  version: '1.4.0',
+  version: '1.5.0',
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
@@ -32,6 +32,15 @@ const api = {
     pullVault: () => ipcRenderer.invoke('cloud:pullVault'),
     pushVault: (encodedBlob: string, knownPlaylistId?: string) =>
       ipcRenderer.invoke('cloud:pushVault', encodedBlob, knownPlaylistId),
+    deflateRaw: (utf8Text: string) =>
+      ipcRenderer.invoke('cloud:deflateRaw', utf8Text) as Promise<string>,
+    inflateRaw: (b64Text: string) =>
+      ipcRenderer.invoke('cloud:inflateRaw', b64Text) as Promise<string>,
+  },
+  app: {
+    checkUpdate: (force?: boolean) => ipcRenderer.invoke('app:checkUpdate', Boolean(force)),
+    openExternalRelease: (url: string) =>
+      ipcRenderer.invoke('app:openExternalRelease', url) as Promise<boolean>,
   },
   yt: {
     getHome: () => ipcRenderer.invoke('yt:home'),
@@ -48,17 +57,21 @@ const api = {
     clearCache: () => ipcRenderer.invoke('yt:clearCache'),
   },
   lyrics: {
-    fetch: (title: string, artist: string, duration: number) =>
-      ipcRenderer.invoke('lyrics:fetch', title, artist, duration),
+    fetch: (title: string, artist: string, duration: number, videoId?: string) =>
+      ipcRenderer.invoke('lyrics:fetch', title, artist, duration, videoId),
     translate: (lines: string[], lang: 'id' | 'en') => ipcRenderer.invoke('lyrics:translate', lines, lang),
     sponsorBlock: (videoId: string) => ipcRenderer.invoke('lyrics:sponsorBlock', videoId),
   },
   spotify: {
     preview: (url: string) => ipcRenderer.invoke('spotify:preview', url),
     match: (seeds: Array<{ title: string; artist: string }>) => ipcRenderer.invoke('spotify:match', seeds),
+    search: (query: string) => ipcRenderer.invoke('spotify:search', query),
+    resolveTrack: (track: any) => ipcRenderer.invoke('spotify:resolveTrack', track),
   },
   offline: {
     list: () => ipcRenderer.invoke('offline:list'),
+    getStorageStats: () => ipcRenderer.invoke('offline:storageStats'),
+    setCacheLimit: (limitMB: number) => ipcRenderer.invoke('offline:setCacheLimit', limitMB),
     download: (track: any, quality: string) => ipcRenderer.invoke('offline:download', track, quality),
     remove: (trackId: string) => ipcRenderer.invoke('offline:remove', trackId),
     clearAll: () => ipcRenderer.invoke('offline:clearAll'),
@@ -67,6 +80,8 @@ const api = {
     getState: () => ipcRenderer.invoke('sync:state'),
     host: () => ipcRenderer.invoke('sync:host'),
     join: (hostAddress: string, roomCode: string) => ipcRenderer.invoke('sync:join', hostAddress, roomCode),
+    hostInternet: (hostName?: string) => ipcRenderer.invoke('sync:hostInternet', hostName),
+    joinInternet: (roomCodeOrUrl: string) => ipcRenderer.invoke('sync:joinInternet', roomCodeOrUrl),
     leave: () => ipcRenderer.invoke('sync:leave'),
     broadcast: (track: any, currentTime: number, isPlaying: boolean) =>
       ipcRenderer.invoke('sync:broadcast', track, currentTime, isPlaying),
@@ -80,6 +95,16 @@ const api = {
       ipcRenderer.on('sync:remotePlayback', listener);
       return () => ipcRenderer.removeListener('sync:remotePlayback', listener);
     },
+    onDeepLink: (cb: (payload: { action: 'listen'; roomCode: string }) => void) => {
+      const listener = (_e: any, payload: { action: 'listen'; roomCode: string }) => cb(payload);
+      ipcRenderer.on('sync:deepLink', listener);
+      return () => ipcRenderer.removeListener('sync:deepLink', listener);
+    },
+    consumePendingDeepLink: () =>
+      ipcRenderer.invoke('sync:consumePendingDeepLink') as Promise<{
+        action: 'listen';
+        roomCode: string;
+      } | null>,
   },
   poster: {
     savePNG: (dataUrl: string, filename: string) => ipcRenderer.invoke('poster:savePNG', dataUrl, filename),
@@ -98,6 +123,14 @@ const api = {
       trackTitle: string;
       clipStartSeconds?: number;
     }) => ipcRenderer.invoke('poster:exportLiveMotionMP4', params),
+    exportLivePhotoBundle: (params: {
+      frames: string[];
+      keyFrameDataUrl?: string;
+      fps?: number;
+      trackId?: string;
+      trackTitle: string;
+      clipStartSeconds?: number;
+    }) => ipcRenderer.invoke('poster:exportLivePhotoBundle', params),
   },
   onMediaKey: (cb: (action: string) => void) => {
     const listener = (_e: any, action: string) => cb(action);

@@ -9,9 +9,17 @@ import {
   HardDrive,
   Monitor,
   SlidersHorizontal,
+  Download,
+  Sparkles,
 } from 'lucide-react';
 import { auroraEngine } from '../core/audioEngine';
-import type { AudioQuality, OfflineTrackRecord } from '../types/music';
+import type {
+  AppUpdateInfo,
+  AudioQuality,
+  OfflineCacheLimitMB,
+  OfflineStorageStats,
+  OfflineTrackRecord,
+} from '../types/music';
 import {
   AURORA_SPRINGS,
   AuroraSpringSwitch,
@@ -25,13 +33,18 @@ interface SettingsViewProps {
   autoplayEnabled: boolean;
   audioOutputDeviceId: string;
   offlineTracks: OfflineTrackRecord[];
+  offlineStorageStats: OfflineStorageStats;
+  appUpdate: AppUpdateInfo | null;
   onBack: () => void;
   onChangeQuality: (q: AudioQuality) => void;
   onChangeCrossfade: (sec: number) => void;
   onToggleSponsorBlock: (enabled: boolean) => void;
   onToggleAutoplay: (enabled: boolean) => void;
   onChangeAudioOutputDevice: (deviceId: string) => Promise<boolean>;
+  onChangeOfflineCacheLimit: (limitMB: OfflineCacheLimitMB) => Promise<void>;
   onClearAllOffline: () => Promise<void>;
+  onCheckUpdateManual: () => Promise<void>;
+  onOpenUpdateDownload: (url: string) => void;
 }
 
 interface OutputDeviceOption {
@@ -43,6 +56,13 @@ const QUALITY_OPTIONS: Array<{ id: AudioQuality; label: string }> = [
   { id: 'high', label: 'Tinggi' },
   { id: 'balanced', label: 'Seimbang' },
   { id: 'dataSaver', label: 'Hemat Kuota' },
+];
+
+const CACHE_LIMIT_OPTIONS: Array<{ mb: OfflineCacheLimitMB; label: string }> = [
+  { mb: 100, label: '100 MB' },
+  { mb: 250, label: '250 MB' },
+  { mb: 500, label: '500 MB' },
+  { mb: 0, label: 'Tanpa Batas' },
 ];
 
 function formatBytes(bytes: number): string {
@@ -59,15 +79,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   autoplayEnabled,
   audioOutputDeviceId,
   offlineTracks,
+  offlineStorageStats,
+  appUpdate,
   onBack,
   onChangeQuality,
   onChangeCrossfade,
   onToggleSponsorBlock,
   onToggleAutoplay,
   onChangeAudioOutputDevice,
+  onChangeOfflineCacheLimit,
   onClearAllOffline,
+  onCheckUpdateManual,
+  onOpenUpdateDownload,
 }) => {
-  const [appVersion, setAppVersion] = useState<string>(window.auroraAPI?.version || '1.4.0');
+  const [appVersion, setAppVersion] = useState<string>(window.auroraAPI?.version || '1.5.0');
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
   const [closeToTray, setCloseToTray] = useState<boolean>(false);
   const [outputDevices, setOutputDevices] = useState<OutputDeviceOption[]>([]);
   const [deviceStatusNote, setDeviceStatusNote] = useState<string | null>(null);
@@ -83,9 +110,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const mountedRef = useRef(true);
 
   const totalOfflineBytes = useMemo(
-    () => offlineTracks.reduce((sum, rec) => sum + (Number(rec.fileSizeBytes) || 0), 0),
-    [offlineTracks]
+    () =>
+      offlineStorageStats.usedBytes > 0
+        ? offlineStorageStats.usedBytes
+        : offlineTracks.reduce((sum, rec) => sum + (Number(rec.fileSizeBytes) || 0), 0),
+    [offlineTracks, offlineStorageStats.usedBytes]
   );
+
+  const cacheUsagePercent = useMemo(() => {
+    if (offlineStorageStats.maxCacheMB <= 0) return 0;
+    const capBytes = offlineStorageStats.maxCacheMB * 1024 * 1024;
+    return Math.min(100, Math.round((totalOfflineBytes / capBytes) * 100));
+  }, [totalOfflineBytes, offlineStorageStats.maxCacheMB]);
+
+  const handleManualUpdateCheck = async () => {
+    setIsCheckingUpdate(true);
+    setUpdateCheckNote(null);
+    try {
+      await onCheckUpdateManual();
+      if (mountedRef.current) {
+        setUpdateCheckNote('Pemeriksaan pembaruan selesai.');
+      }
+    } finally {
+      if (mountedRef.current) setIsCheckingUpdate(false);
+    }
+  };
 
   const refreshOutputDevices = useCallback(async () => {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
@@ -406,6 +455,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>Penyimpanan &amp; Cache</span>
         </div>
         <div className="rounded-[18px] ios-card overflow-hidden divide-y divide-white/[0.08]">
+          {/* Configurable Offline / Stream Cache Storage Limit + LRU Indicator */}
+          <div className="px-4 py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[14px] font-medium text-white">Batas Cache Offline / Stream</div>
+                <div className="text-[12px] text-white/50">
+                  Otomatis pangkas file paling jarang diputar (LRU) saat melebihi batas
+                </div>
+              </div>
+              <span className="text-[11.5px] font-mono-num text-[#6bdcff] shrink-0">
+                {formatBytes(totalOfflineBytes)}
+                {offlineStorageStats.maxCacheMB > 0 ? ` / ${offlineStorageStats.maxCacheMB} MB` : ' • Tanpa Batas'}
+              </span>
+            </div>
+
+            {offlineStorageStats.maxCacheMB > 0 && (
+              <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    cacheUsagePercent >= 88 ? 'bg-[#ff578a]' : 'bg-[#6bdcff]'
+                  }`}
+                  style={{ width: `${cacheUsagePercent}%` }}
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#0e0f14] border border-white/[0.06]">
+              {CACHE_LIMIT_OPTIONS.map((opt) => {
+                const active = offlineStorageStats.maxCacheMB === opt.mb;
+                return (
+                  <button
+                    key={opt.mb}
+                    type="button"
+                    onClick={() => void onChangeOfflineCacheLimit(opt.mb)}
+                    className={`relative py-1.5 rounded-full text-[12px] font-semibold transition-colors ${
+                      active ? 'text-black' : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settingsCacheLimitPill"
+                        transition={AURORA_SPRINGS.navLens}
+                        className="absolute inset-0 rounded-full bg-white"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Clear Offline Downloads with inline confirmation */}
           <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <div>
@@ -481,12 +582,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Aplikasi grouped rows */}
       <section className="space-y-2">
-        <div className="px-1 text-[12.5px] font-semibold text-white/60">Aplikasi</div>
+        <div className="px-1 text-[12.5px] font-semibold text-white/60">Aplikasi &amp; Pembaruan</div>
         <div className="rounded-[18px] ios-card overflow-hidden divide-y divide-white/[0.08]">
-          <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
-            <span className="text-white">Versi Aurora</span>
-            <span className="font-mono-num text-white/55">{appVersion}</span>
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5 text-[14px]">
+            <div>
+              <div className="text-white font-medium">Versi Aurora</div>
+              <div className="text-[12px] text-white/50 font-mono-num">
+                v{appVersion}
+                {appUpdate?.hasUpdate
+                  ? ` • Pembaruan v${appUpdate.latestVersion} tersedia`
+                  : updateCheckNote
+                    ? ` • Sudah versi terbaru`
+                    : ''}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {appUpdate?.hasUpdate ? (
+                <TactileGlassButton
+                  pressedScale={0.95}
+                  hoverLift={0}
+                  onClick={() => onOpenUpdateDownload(appUpdate.downloadUrl)}
+                  className="px-3.5 py-1.5 rounded-full bg-white text-black text-[12px] font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh v{appUpdate.latestVersion}</span>
+                </TactileGlassButton>
+              ) : (
+                <TactileGlassButton
+                  pressedScale={0.95}
+                  hoverLift={0}
+                  disabled={isCheckingUpdate}
+                  onClick={() => void handleManualUpdateCheck()}
+                  className="px-3.5 py-1.5 rounded-full bg-[#212229] hover:bg-white/15 text-[12px] font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin text-[#6bdcff]' : ''}`} />
+                  <span>{isCheckingUpdate ? 'Memeriksa...' : 'Periksa Pembaruan'}</span>
+                </TactileGlassButton>
+              )}
+            </div>
           </div>
+          {appUpdate?.hasUpdate && appUpdate.changelog && (
+            <div className="px-4 py-3 bg-[#6bdcff]/[0.05] text-[12px] text-white/75 flex items-start gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#6bdcff] shrink-0 mt-0.5" />
+              <span>{appUpdate.changelog}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
             <span className="text-white">Audio Engine</span>
             <span className="text-white/55">WebAudio 5-Band + 8D Spatial &amp; Reverb DSP</span>

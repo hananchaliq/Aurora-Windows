@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
+import { Download, Sparkles, X } from 'lucide-react';
 import { auroraEngine, type AuroraPlayerSnapshot } from './core/audioEngine';
 import {
+  type AppUpdateInfo,
   type AppView,
   type CollectionDetail,
   type MusicCollectionItem,
@@ -70,10 +72,92 @@ export const App: React.FC = () => {
   const [isLoadingCollection, setIsLoadingCollection] = useState(false);
   const [posterTargetTrack, setPosterTargetTrack] = useState<Track | null>(null);
   const [shuffleToast, setShuffleToast] = useState<string | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string>(() => {
+    try {
+      return localStorage.getItem('aurora.win.dismissedUpdateVersion.v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const collectionReqGenRef = useRef(0);
   const shuffleToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => auroraEngine.subscribe(setSnap), []);
+
+  // In-app update check once on startup (24h throttled in Electron main) + aurora-sync:// deep links
+  useEffect(() => {
+    const api = window.auroraAPI;
+    if (!api) return;
+
+    let cancelled = false;
+    if (api.app?.checkUpdate) {
+      void api.app
+        .checkUpdate(false)
+        .then((info) => {
+          if (!cancelled && info) setAppUpdate(info);
+        })
+        .catch(() => undefined);
+    }
+
+    const handleDeepLinkPayload = (payload: { action: 'listen'; roomCode: string } | null) => {
+      if (payload?.action === 'listen' && payload.roomCode) {
+        setRightPanelTab('sync');
+        setRightPanelOpen(true);
+        void auroraEngine.joinInternetListenRoom(payload.roomCode);
+      }
+    };
+
+    const unsubDeepLink = api.sync?.onDeepLink?.((payload) => {
+      handleDeepLinkPayload(payload);
+    });
+
+    if (api.sync?.consumePendingDeepLink) {
+      void api.sync
+        .consumePendingDeepLink()
+        .then((pending) => {
+          if (!cancelled) handleDeepLinkPayload(pending);
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubDeepLink?.();
+    };
+  }, []);
+
+  const handleCheckUpdateManual = useCallback(async () => {
+    const api = window.auroraAPI;
+    if (!api?.app?.checkUpdate) return;
+    try {
+      const info = await api.app.checkUpdate(true);
+      setAppUpdate(info);
+      if (info.hasUpdate) {
+        setDismissedUpdateVersion('');
+        try {
+          localStorage.removeItem('aurora.win.dismissedUpdateVersion.v1');
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleDismissUpdateBanner = useCallback((version: string) => {
+    setDismissedUpdateVersion(version);
+    try {
+      localStorage.setItem('aurora.win.dismissedUpdateVersion.v1', version);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleOpenUpdateDownload = useCallback((url: string) => {
+    void window.auroraAPI?.app?.openExternalRelease(url);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -288,6 +372,56 @@ export const App: React.FC = () => {
             />
 
             <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#050508]">
+              {/* Sleek dismissible obsidian In-App Update Banner */}
+              <AnimatePresence>
+                {appUpdate?.hasUpdate && dismissedUpdateVersion !== appUpdate.latestVersion && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={AURORA_SPRINGS.glass}
+                    className="mx-7 mt-4 px-4 py-3 rounded-[16px] bg-[#13151d] border border-[#6bdcff]/30 flex items-center justify-between gap-4 shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-[#6bdcff]/15 border border-[#6bdcff]/30 text-[#6bdcff] flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-white flex items-center gap-2">
+                          <span>Aurora v{appUpdate.latestVersion} tersedia</span>
+                          <span className="text-[10.5px] font-mono-num px-2 py-0.5 rounded-full bg-[#6bdcff]/15 text-[#6bdcff]">
+                            Update
+                          </span>
+                        </div>
+                        {appUpdate.changelog && (
+                          <div className="text-[12px] text-white/60 truncate mt-0.5">
+                            {appUpdate.changelog}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenUpdateDownload(appUpdate.downloadUrl)}
+                        className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh Update</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDismissUpdateBanner(appUpdate.latestVersion)}
+                        className="w-7 h-7 rounded-full hover:bg-white/10 text-white/55 hover:text-white flex items-center justify-center transition-colors"
+                        aria-label="Tutup banner pembaruan"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeView}
@@ -299,6 +433,7 @@ export const App: React.FC = () => {
                 >
                   {activeView === 'beranda' && (
                     <HomeView
+                      session={snap.session}
                       shelves={snap.homeShelves}
                       isLoading={snap.isLoadingHome}
                       streakDays={snap.streakDays}
@@ -376,6 +511,7 @@ export const App: React.FC = () => {
                   {activeView === 'pustaka' && (
                     <LibraryView
                       likedTracks={snap.likedTracks}
+                      recentlyPlayed={recentlyPlayed}
                       localPlaylists={snap.localPlaylists}
                       ytPlaylists={snap.ytPlaylists}
                       ytAlbums={snap.ytAlbums}
@@ -388,16 +524,25 @@ export const App: React.FC = () => {
                       likedIds={likedIds}
                       offlineIds={offlineIds}
                       downloadingIds={downloadingIds}
+                      batchDownload={snap.batchDownload}
                       onPlayTrack={(track, list, src) => void auroraEngine.playTrack(track, list, src)}
-                      onCreatePlaylist={(title) => {
-                        const pl = auroraEngine.createLocalPlaylist(title);
+                      onCreatePlaylist={(title, tracks) => {
+                        const pl = auroraEngine.createLocalPlaylist(title, tracks || []);
                         setSelectedLocalPlaylistId(pl.id);
                       }}
+                      onRenamePlaylist={(id, newTitle) => auroraEngine.renameLocalPlaylist(id, newTitle)}
+                      onReorderPlaylistTrack={(id, fromIdx, toIdx) =>
+                        auroraEngine.reorderLocalPlaylistTracks(id, fromIdx, toIdx)
+                      }
                       onDeletePlaylist={(id) => auroraEngine.deleteLocalPlaylist(id)}
                       onOpenCollection={(item) => void handleOpenCollection(item)}
                       onOpenSpotifyImport={() => setSpotifyModalOpen(true)}
                       onToggleLike={(t) => void auroraEngine.toggleLike(t)}
                       onDownload={(t) => void auroraEngine.downloadOffline(t)}
+                      onBatchDownloadPlaylist={(plId, tracks) =>
+                        void auroraEngine.startBatchDownloadOffline(plId, tracks)
+                      }
+                      onCancelBatchDownload={() => auroraEngine.cancelBatchDownloadOffline()}
                       onRemoveOffline={(id) => void auroraEngine.removeOffline(id)}
                       onAddNext={(t) => auroraEngine.playNextInQueue(t)}
                       onAddToQueue={(t) => auroraEngine.addToQueue(t)}
@@ -517,13 +662,18 @@ export const App: React.FC = () => {
                       autoplayEnabled={snap.autoplayEnabled}
                       audioOutputDeviceId={snap.audioOutputDeviceId}
                       offlineTracks={snap.offlineTracks}
+                      offlineStorageStats={snap.offlineStorageStats}
+                      appUpdate={appUpdate}
                       onBack={() => setActiveView('kamu')}
                       onChangeQuality={(q) => auroraEngine.setQuality(q)}
                       onChangeCrossfade={(s) => auroraEngine.setCrossfadeSeconds(s)}
                       onToggleSponsorBlock={(e) => auroraEngine.setSponsorBlockEnabled(e)}
                       onToggleAutoplay={(e) => auroraEngine.setAutoplayEnabled(e)}
                       onChangeAudioOutputDevice={(id) => auroraEngine.setAudioOutputDevice(id)}
+                      onChangeOfflineCacheLimit={(mb) => auroraEngine.setOfflineCacheLimit(mb)}
                       onClearAllOffline={() => auroraEngine.clearAllOffline()}
+                      onCheckUpdateManual={handleCheckUpdateManual}
+                      onOpenUpdateDownload={handleOpenUpdateDownload}
                     />
                   )}
                 </motion.div>
@@ -553,6 +703,8 @@ export const App: React.FC = () => {
                   onJumpToQueue={(idx) => void auroraEngine.jumpToQueueIndex(idx)}
                   onRemoveFromQueue={(idx) => auroraEngine.removeFromQueueAt(idx)}
                   listenRoom={snap.listenRoom}
+                  onHostInternetRoom={() => void auroraEngine.hostInternetListenRoom()}
+                  onJoinInternetRoom={(input) => void auroraEngine.joinInternetListenRoom(input)}
                   onHostRoom={() => void auroraEngine.hostListenRoom()}
                   onJoinRoom={(host, code) => void auroraEngine.joinListenRoom(host, code)}
                   onLeaveRoom={() => void auroraEngine.leaveListenRoom()}

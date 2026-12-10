@@ -6,6 +6,9 @@ import {
   Copy,
   Check,
   X,
+  Globe,
+  Wifi,
+  Link2,
 } from 'lucide-react';
 import {
   formatDuration,
@@ -29,6 +32,7 @@ import {
   LiveAudioVisualizerBars,
   TactileBounceButton,
   TactileGlassButton,
+  smoothScrollContainerTo,
 } from './AuroraMotion';
 
 interface RightNowPlayingPanelProps {
@@ -51,6 +55,8 @@ interface RightNowPlayingPanelProps {
   onJumpToQueue: (idx: number) => void;
   onRemoveFromQueue: (idx: number) => void;
   listenRoom: ListenRoomState;
+  onHostInternetRoom: () => void;
+  onJoinInternetRoom: (roomCodeOrUrl: string) => void;
   onHostRoom: () => void;
   onJoinRoom: (hostAddress: string, roomCode: string) => void;
   onLeaveRoom: () => void;
@@ -134,6 +140,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   onJumpToQueue,
   onRemoveFromQueue,
   listenRoom,
+  onHostInternetRoom,
+  onJoinInternetRoom,
   onHostRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -142,12 +150,37 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   const prefersReduced = useReducedMotion();
   const [transpose, setTranspose] = useState(0);
   const [capo, setCapo] = useState(0);
+  const [syncModeTab, setSyncModeTab] = useState<'internet' | 'lan'>('internet');
+  const [joinInternetInput, setJoinInternetInput] = useState('');
   const [joinHost, setJoinHost] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const lastAutoCopiedRoomRef = useRef<string>('');
+
+  useEffect(() => {
+    if (
+      listenRoom.isActive &&
+      listenRoom.isHost &&
+      listenRoom.mode === 'internet' &&
+      listenRoom.shareUrl &&
+      lastAutoCopiedRoomRef.current !== listenRoom.roomCode
+    ) {
+      lastAutoCopiedRoomRef.current = listenRoom.roomCode;
+      void navigator.clipboard
+        ?.writeText(listenRoom.shareUrl)
+        .then(() => {
+          setCopiedLink(true);
+          if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = window.setTimeout(() => setCopiedLink(false), 2400);
+        })
+        .catch(() => undefined);
+    }
+  }, [listenRoom.isActive, listenRoom.isHost, listenRoom.mode, listenRoom.roomCode, listenRoom.shareUrl]);
   const [userScrollPaused, setUserScrollPaused] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const scrollResumeTimerRef = useRef<number | null>(null);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
 
@@ -161,6 +194,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (scrollResumeTimerRef.current !== null) window.clearTimeout(scrollResumeTimerRef.current);
+      cancelScrollRef.current?.();
     };
   }, []);
 
@@ -173,24 +207,27 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
     const container = lyricsContainerRef.current;
     const el = activeLyricRef.current;
     if (!container || !el) return;
+    cancelScrollRef.current?.();
     const targetTop = Math.max(0, el.offsetTop - container.clientHeight * 0.36);
-    container.scrollTo({
-      top: targetTop,
-      behavior: instant || prefersReduced ? 'auto' : 'smooth',
-    });
+    if (instant || prefersReduced) {
+      container.scrollTop = targetTop;
+      cancelScrollRef.current = null;
+    } else {
+      cancelScrollRef.current = smoothScrollContainerTo(container, targetTop, 540);
+    }
   };
 
   useEffect(() => {
     if (activeTab !== 'lyrics' || activeLyricIdx < 0 || userScrollPaused) return;
     const raf = window.requestAnimationFrame(() => scrollToActiveLyric(false));
-    const postEnterTimer = window.setTimeout(() => scrollToActiveLyric(true), 240);
     return () => {
       window.cancelAnimationFrame(raf);
-      window.clearTimeout(postEnterTimer);
+      cancelScrollRef.current?.();
     };
   }, [activeLyricIdx, activeTab, currentTrack?.id, userScrollPaused, prefersReduced]);
 
   const handleUserManualScroll = () => {
+    cancelScrollRef.current?.();
     setUserScrollPaused(true);
     if (scrollResumeTimerRef.current !== null) window.clearTimeout(scrollResumeTimerRef.current);
     scrollResumeTimerRef.current = window.setTimeout(() => setUserScrollPaused(false), 3500);
@@ -282,9 +319,11 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               className="flex-1 flex flex-col overflow-hidden"
             >
               <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
-                <span className="text-[11.5px] text-white/55 inline-flex items-center gap-1.5">
+                <span className="text-[11.5px] text-white/60 inline-flex items-center gap-1.5">
                   <Sparkles className="w-3 h-3 text-[#6bdcff]" />
-                  <span>Terjemahan</span>
+                  <span>
+                    {lyrics && !lyrics.isSynced ? lyrics.source || 'Lirik YT Music' : 'Terjemahan'}
+                  </span>
                 </span>
                 <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#18191e]">
                   {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => {
@@ -328,10 +367,35 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                   }}
                 >
                   {isLoadingLyrics ? (
-                    <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik sinkron...</div>
+                    <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik lagu...</div>
                   ) : !lyrics || lyrics.lines.length === 0 ? (
                     <div className="text-[13px] text-white/45 py-10 text-center leading-relaxed px-3">
-                      Lirik sinkron tidak tersedia untuk lagu ini.
+                      Lirik belum tersedia untuk lagu ini.
+                    </div>
+                  ) : !lyrics.isSynced ? (
+                    <div className="space-y-3">
+                      {lyrics.lines.map((line, idx) => {
+                        const translated = translatedLines?.[idx];
+                        return (
+                          <div key={line.id} className="px-1 py-0.5 text-left">
+                            <KaraokeLineText
+                              text={line.text}
+                              lineStart={0}
+                              lineEnd={1}
+                              currentTime={0}
+                              isActive={false}
+                              isPast={false}
+                              isSynced={false}
+                              size="md"
+                            />
+                            {translateLang !== 'off' && (
+                              <p className="mt-1 text-[12px] text-[#4CC9F0]">
+                                {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     lyrics.lines.map((line, idx) => {
@@ -369,6 +433,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                             currentTime={currentTime}
                             isActive={isActive}
                             isPast={isPast}
+                            isSynced
                             size="md"
                           />
                           {translateLang !== 'off' && (
@@ -444,7 +509,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
 
                     <div className="grid grid-cols-2 gap-2 text-[11.5px]">
                       <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[12px] bg-[#18191e] border border-white/[0.08]">
-                        <span className="text-white/60">Transpose</span>
+                        <span className="text-white/60">Geser Nada</span>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -619,7 +684,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
             </motion.div>
           )}
 
-          {/* DENGAR BERSAMA */}
+          {/* DENGAR BERSAMA — Cross-OS Internet (Default) & Unified LAN WebSocket */}
           {activeTab === 'sync' && (
             <motion.div
               key="panel-sync"
@@ -630,7 +695,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               className="flex-1 overflow-y-auto p-4 space-y-4"
             >
               <div className="p-4 rounded-[18px] ios-card space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="text-[14px] font-bold text-white">Dengar Bersama</div>
                   {listenRoom.isActive && (
                     <span className="text-[11px] font-mono-num text-[#47ebad] font-semibold">
@@ -638,37 +703,132 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                     </span>
                   )}
                 </div>
+
+                {!listenRoom.isActive && (
+                  <div className="grid grid-cols-2 p-1 rounded-full bg-[#0e0f14] border border-white/[0.06]">
+                    {(['internet', 'lan'] as const).map((m) => {
+                      const active = syncModeTab === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setSyncModeTab(m)}
+                          className={`relative py-1.5 rounded-full text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            active ? 'text-black' : 'text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="syncModePill"
+                              transition={AURORA_SPRINGS.navLens}
+                              className="absolute inset-0 rounded-full bg-white"
+                            />
+                          )}
+                          <span className="relative z-10 inline-flex items-center gap-1">
+                            {m === 'internet' ? (
+                              <>
+                                <Globe className="w-3 h-3" />
+                                <span>Internet</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wifi className="w-3 h-3" />
+                                <span>Wi-Fi LAN</span>
+                              </>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <p className="text-[12px] text-white/60 leading-relaxed">{listenRoom.statusMessage}</p>
 
                 {listenRoom.isActive ? (
                   <div className="space-y-2.5 pt-1">
-                    <div className="p-3 rounded-[12px] bg-[#0c0d12] border border-white/[0.08] flex items-center justify-between">
-                      <div>
-                        <div className="text-[10.5px] text-white/45">Kode Ruang</div>
-                        <div className="font-mono-num text-[15px] font-bold text-[#6bdcff]">
-                          {listenRoom.roomCode}
+                    <div className="p-3 rounded-[12px] bg-[#0c0d12] border border-white/[0.08] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10.5px] text-white/45 flex items-center gap-1.5">
+                            <span>Kode Ruang</span>
+                            <span className="px-1.5 py-[1px] rounded-full bg-white/[0.08] text-[9.5px] text-white/75 uppercase">
+                              {listenRoom.mode === 'internet' ? 'Lintas OS' : 'LAN'}
+                            </span>
+                          </div>
+                          <div className="font-mono-num text-[17px] font-bold text-[#6bdcff]">
+                            {listenRoom.roomCode}
+                          </div>
                         </div>
-                        <div className="font-mono-num text-[11px] text-white/55">{listenRoom.hostAddress}</div>
+                        <TactileGlassButton
+                          pressedScale={0.94}
+                          hoverLift={0}
+                          onClick={() => {
+                            const text =
+                              listenRoom.mode === 'internet'
+                                ? listenRoom.roomCode
+                                : `${listenRoom.hostAddress} | ${listenRoom.roomCode}`;
+                            void navigator.clipboard
+                              .writeText(text)
+                              .then(() => {
+                                setCopiedCode(true);
+                                if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                                copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1800);
+                              })
+                              .catch(() => undefined);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#212229] text-[11.5px] text-white flex items-center gap-1 shrink-0"
+                        >
+                          {copiedCode ? (
+                            <Check className="w-3.5 h-3.5 text-[#47ebad]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedCode ? 'Disalin' : 'Salin'}</span>
+                        </TactileGlassButton>
                       </div>
-                      <TactileGlassButton
-                        pressedScale={0.94}
-                        hoverLift={0}
-                        onClick={() => {
-                          void navigator.clipboard
-                            .writeText(`${listenRoom.hostAddress} | ${listenRoom.roomCode}`)
-                            .then(() => {
-                              setCopiedCode(true);
-                              if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                              copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1800);
-                            })
-                            .catch(() => undefined);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#212229] text-[11.5px] text-white flex items-center gap-1"
-                      >
-                        {copiedCode ? <Check className="w-3.5 h-3.5 text-[#47ebad]" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedCode ? 'Disalin' : 'Salin'}</span>
-                      </TactileGlassButton>
+
+                      {listenRoom.mode === 'internet' && listenRoom.shareUrl ? (
+                        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                          <div className="font-mono-num text-[11px] text-white/55 truncate">
+                            {listenRoom.shareUrl}
+                          </div>
+                          <TactileGlassButton
+                            pressedScale={0.95}
+                            hoverLift={0}
+                            onClick={() => {
+                              void navigator.clipboard
+                                .writeText(listenRoom.shareUrl || '')
+                                .then(() => {
+                                  setCopiedLink(true);
+                                  if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                                  copyTimerRef.current = window.setTimeout(() => setCopiedLink(false), 1800);
+                                })
+                                .catch(() => undefined);
+                            }}
+                            className="w-full py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[11.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5"
+                          >
+                            {copiedLink ? (
+                              <Check className="w-3.5 h-3.5 text-[#47ebad]" />
+                            ) : (
+                              <Link2 className="w-3.5 h-3.5 text-[#6bdcff]" />
+                            )}
+                            <span>{copiedLink ? 'Tautan Undangan Disalin!' : 'Salin Tautan Undangan'}</span>
+                          </TactileGlassButton>
+                        </div>
+                      ) : (
+                        <div className="font-mono-num text-[11px] text-white/55">
+                          {listenRoom.hostAddress}
+                        </div>
+                      )}
+
+                      {!listenRoom.isHost && typeof listenRoom.driftMs === 'number' && (
+                        <div className="text-[10.5px] font-mono-num text-white/45 pt-0.5">
+                          Zero-Gap Sync • Drift {Math.abs(listenRoom.driftMs)} ms
+                        </div>
+                      )}
                     </div>
+
                     <TactileGlassButton
                       pressedScale={0.96}
                       hoverLift={0}
@@ -678,6 +838,46 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                       Keluar dari Sesi
                     </TactileGlassButton>
                   </div>
+                ) : syncModeTab === 'internet' ? (
+                  <div className="space-y-3">
+                    <TactileGlassButton
+                      pressedScale={0.96}
+                      hoverLift={-1}
+                      onClick={onHostInternetRoom}
+                      className="w-full py-2.5 rounded-full bg-white text-black font-semibold text-[13px]"
+                    >
+                      Buat Ruang (Android • iOS • Win)
+                    </TactileGlassButton>
+
+                    <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+                      <div className="text-[12px] font-medium text-white/65">Gabung Ruang Teman</div>
+                      <input
+                        type="text"
+                        aria-label="Kode Ruang atau Tautan"
+                        value={joinInternetInput}
+                        onChange={(e) => setJoinInternetInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && joinInternetInput.trim()) {
+                            onJoinInternetRoom(joinInternetInput.trim());
+                          }
+                        }}
+                        placeholder="AUR-XXXX atau tempel link undangan"
+                        className="w-full px-3 py-2 rounded-[10px] bg-[#0c0d12] border border-white/[0.08] text-[12px] text-white placeholder:text-white/35 outline-none font-mono-num"
+                      />
+                      <TactileGlassButton
+                        pressedScale={0.96}
+                        hoverLift={0}
+                        onClick={() => {
+                          if (joinInternetInput.trim()) {
+                            onJoinInternetRoom(joinInternetInput.trim());
+                          }
+                        }}
+                        className="w-full py-2 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white"
+                      >
+                        Gabung Sekarang
+                      </TactileGlassButton>
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     <TactileGlassButton
@@ -686,11 +886,11 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                       onClick={onHostRoom}
                       className="w-full py-2.5 rounded-full bg-white text-black font-semibold text-[13px]"
                     >
-                      Buat Ruang Host
+                      Buat Ruang Host LAN
                     </TactileGlassButton>
 
                     <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
-                      <div className="text-[12px] font-medium text-white/65">Gabung Ruang Teman</div>
+                      <div className="text-[12px] font-medium text-white/65">Gabung Host Wi-Fi Lokal</div>
                       <input
                         type="text"
                         aria-label="Alamat IP Host"
@@ -717,7 +917,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                         }}
                         className="w-full py-2 rounded-full bg-[#212229] hover:bg-white/15 text-[12.5px] font-semibold text-white"
                       >
-                        Gabung Sekarang
+                        Gabung LAN
                       </TactileGlassButton>
                     </div>
                   </div>

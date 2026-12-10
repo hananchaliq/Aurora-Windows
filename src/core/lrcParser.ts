@@ -28,36 +28,55 @@ export function parseLRC(raw: string): LyricLine[] {
 }
 
 /**
- * Strictly builds synced lyrics from genuine LRC timestamps only.
- * NEVER fabricates fake linear timestamps for plain unsynced lyrics.
+ * Builds synced lyrics from genuine LRC timestamps when available, OR returns
+ * honest unsynced plain lyrics (e.g. "Lirik YT Music" fallback) with `isSynced: false`
+ * and `timeSeconds: null` — NEVER fabricates fake timestamps!
  */
 export function buildTrackLyrics(
   payload: { syncedLrc?: string; plainLyrics?: string; lrcDurationSeconds?: number; source: string } | null,
   trackDurationSeconds = 0
 ): TrackLyrics | null {
-  if (!payload || !payload.syncedLrc) return null;
+  if (!payload) return null;
 
-  const parsed = parseLRC(payload.syncedLrc);
-  if (parsed.length < 4) return null;
+  if (payload.syncedLrc) {
+    const parsed = parseLRC(payload.syncedLrc);
+    if (parsed.length >= 4) {
+      // Scale timestamps cleanly ONLY for confirmed slowed/sped-up versions within safe ratio bounds
+      const refDur = payload.lrcDurationSeconds || 0;
+      let finalLines = parsed;
+      if (refDur > 20 && trackDurationSeconds > 20) {
+        const ratio = trackDurationSeconds / refDur;
+        if (Math.abs(ratio - 1) >= 0.1 && ratio >= 0.62 && ratio <= 1.55) {
+          finalLines = parsed.map((line) => ({
+            ...line,
+            timeSeconds: line.timeSeconds !== null ? Number((line.timeSeconds * ratio).toFixed(2)) : null,
+          }));
+        }
+      }
 
-  // Scale timestamps cleanly ONLY for confirmed slowed/sped-up versions within safe ratio bounds
-  const refDur = payload.lrcDurationSeconds || 0;
-  let finalLines = parsed;
-  if (refDur > 20 && trackDurationSeconds > 20) {
-    const ratio = trackDurationSeconds / refDur;
-    if (Math.abs(ratio - 1) >= 0.1 && ratio >= 0.62 && ratio <= 1.55) {
-      finalLines = parsed.map((line) => ({
-        ...line,
-        timeSeconds: line.timeSeconds !== null ? Number((line.timeSeconds * ratio).toFixed(2)) : null,
-      }));
+      return {
+        lines: finalLines,
+        isSynced: true,
+        source: payload.source || 'LRCLIB Synced',
+      };
     }
   }
 
-  return {
-    lines: finalLines,
-    isSynced: true,
-    source: payload.source || 'LRCLIB Synced',
-  };
+  if (payload.plainLyrics) {
+    const plainLines = payload.plainLyrics
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (plainLines.length >= 4) {
+      return {
+        lines: plainLines.map((text, idx) => ({ id: idx, timeSeconds: null, text })),
+        isSynced: false,
+        source: payload.source || 'Lirik YT Music',
+      };
+    }
+  }
+
+  return null;
 }
 
 export function findActiveLyricIndex(lines: LyricLine[], currentTimeSeconds: number): number {

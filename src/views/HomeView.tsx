@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Play, RefreshCw, ArrowLeft, Disc3 } from 'lucide-react';
 import {
   formatDuration,
@@ -9,7 +9,9 @@ import {
   type LocalPlaylist,
   type MusicCollectionItem,
   type Track,
+  type YTMusicSessionSummary,
 } from '../types/music';
+import { formatHomeGreeting, type GreetingPeriod } from '../core/greetingUtils';
 import { TrackRow } from '../components/TrackRow';
 import { StreakBannerCard } from '../components/StreakBannerCard';
 import {
@@ -22,6 +24,7 @@ import {
 const MOOD_CHIPS = ['Podcasts', 'Feel good', 'Relax', 'Energize', 'Sad', 'Commute', 'Focus', 'Workout'];
 
 interface HomeViewProps {
+  session: YTMusicSessionSummary;
   shelves: HomeShelf[];
   isLoading: boolean;
   streakDays: number;
@@ -50,15 +53,179 @@ interface HomeViewProps {
   onSearchMood: (mood: string) => void;
 }
 
-function greetingLabel(): string {
-  const h = new Date().getHours();
-  if (h >= 4 && h < 11) return 'Selamat pagi';
-  if (h >= 11 && h < 15) return 'Selamat siang';
-  if (h >= 15 && h < 19) return 'Selamat sore';
-  return 'Selamat malam';
-}
+/**
+ * Telegram-style animated SVG time-of-day greeting emoji:
+ * - Morning / Noon: glowing rotating sun
+ * - Afternoon: drifting frosted cloud + warm sunset sun
+ * - Night: gently swaying crescent moon + twinkling stars
+ */
+const TelegramGreetingEmoji: React.FC<{ period: GreetingPeriod }> = ({ period }) => {
+  const prefersReduced = useReducedMotion();
+  const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const sunGradId = `tgSun_${rawId}`;
+  const haloGradId = `tgHalo_${rawId}`;
+  const cloudGradId = `tgCloud_${rawId}`;
+  const moonGradId = `tgMoon_${rawId}`;
+  const animate = !prefersReduced;
+
+  if (period === 'morning' || period === 'noon') {
+    const isMorning = period === 'morning';
+    return (
+      <svg
+        viewBox="0 0 44 44"
+        className="w-9 h-9 shrink-0 overflow-visible select-none"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id={haloGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={isMorning ? 'rgba(255,180,72,0.55)' : 'rgba(255,214,68,0.55)'} />
+            <stop offset="100%" stopColor="rgba(255,180,72,0)" />
+          </radialGradient>
+          <radialGradient id={sunGradId} cx="36%" cy="32%" r="68%">
+            <stop offset="0%" stopColor="#FFFAD1" />
+            <stop offset="52%" stopColor={isMorning ? '#FFC043' : '#FFD038'} />
+            <stop offset="100%" stopColor={isMorning ? '#FF7B29' : '#FF9500'} />
+          </radialGradient>
+        </defs>
+
+        <circle cx="22" cy="22" r="20" fill={`url(#${haloGradId})`} />
+
+        <g className={animate ? 'aurora-sun-rays' : undefined}>
+          {Array.from({ length: 8 }).map((_, i) => (
+            <line
+              key={i}
+              x1="22"
+              y1="4.5"
+              x2="22"
+              y2="9.2"
+              stroke={isMorning ? '#FFB84D' : '#FFD65A'}
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              transform={`rotate(${i * 45} 22 22)`}
+            />
+          ))}
+        </g>
+
+        <g className={animate ? 'aurora-sun-core' : undefined}>
+          <circle cx="22" cy="22" r="10.2" fill={`url(#${sunGradId})`} />
+          <ellipse
+            cx="18.6"
+            cy="18.2"
+            rx="3.4"
+            ry="2.1"
+            fill="rgba(255,255,255,0.48)"
+            transform="rotate(-24 18.6 18.2)"
+          />
+        </g>
+      </svg>
+    );
+  }
+
+  if (period === 'afternoon') {
+    return (
+      <svg
+        viewBox="0 0 44 44"
+        className="w-9 h-9 shrink-0 overflow-visible select-none"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id={haloGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(255,146,56,0.52)" />
+            <stop offset="100%" stopColor="rgba(255,146,56,0)" />
+          </radialGradient>
+          <radialGradient id={sunGradId} cx="38%" cy="34%" r="68%">
+            <stop offset="0%" stopColor="#FFF1B5" />
+            <stop offset="55%" stopColor="#FFA93A" />
+            <stop offset="100%" stopColor="#F96D24" />
+          </radialGradient>
+          <linearGradient id={cloudGradId} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="68%" stopColor="#E6EEFA" />
+            <stop offset="100%" stopColor="#C8D7EC" />
+          </linearGradient>
+        </defs>
+
+        <circle cx="27" cy="17" r="15" fill={`url(#${haloGradId})`} />
+
+        <g className={animate ? 'aurora-sun-core' : undefined}>
+          <circle cx="27.5" cy="17.5" r="8.8" fill={`url(#${sunGradId})`} />
+          <circle cx="25" cy="14.6" r="2.2" fill="rgba(255,255,255,0.42)" />
+        </g>
+
+        <g className={animate ? 'aurora-cloud-drift' : undefined}>
+          <path
+            d="M12.2 33.2H31.8C35.2 33.2 37.8 30.8 37.8 27.6C37.8 24.7 35.6 22.3 32.7 22.0C31.7 17.8 27.9 14.8 23.4 14.8C18.5 14.8 14.4 18.4 13.8 23.1C10.5 23.4 8.0 25.8 8.0 28.8C8.0 31.3 9.9 33.2 12.2 33.2Z"
+            fill={`url(#${cloudGradId})`}
+          />
+          <path
+            d="M15.4 22.5C16.4 19.2 19.4 17.0 23.0 17.0C26.2 17.0 28.9 18.8 30.1 21.4"
+            fill="none"
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </g>
+      </svg>
+    );
+  }
+
+  // Night: glossy swaying crescent moon + twinkling 4-point stars
+  return (
+    <svg
+      viewBox="0 0 44 44"
+      className="w-9 h-9 shrink-0 overflow-visible select-none"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={haloGradId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(123,110,246,0.36)" />
+          <stop offset="55%" stopColor="rgba(255,214,94,0.16)" />
+          <stop offset="100%" stopColor="rgba(123,110,246,0)" />
+        </radialGradient>
+        <linearGradient id={moonGradId} x1="15%" y1="10%" x2="85%" y2="90%">
+          <stop offset="0%" stopColor="#FFF8CC" />
+          <stop offset="52%" stopColor="#FFD859" />
+          <stop offset="100%" stopColor="#F59E0B" />
+        </linearGradient>
+      </defs>
+
+      <circle cx="21" cy="22" r="19" fill={`url(#${haloGradId})`} />
+
+      <g className={animate ? 'aurora-moon-sway' : undefined}>
+        <path
+          d="M27.6 29.8C20.9 29.8 15.6 24.4 15.6 17.8C15.6 14.3 17.1 11.1 19.6 8.9C13.3 9.7 8.5 15.1 8.5 21.6C8.5 28.7 14.2 34.4 21.3 34.4C26.4 34.4 30.9 31.4 32.9 27.0C31.3 28.8 29.5 29.8 27.6 29.8Z"
+          fill={`url(#${moonGradId})`}
+        />
+        <circle cx="14.8" cy="22.8" r="1.4" fill="rgba(255,255,255,0.36)" />
+      </g>
+
+      {/* Twinkling 4-point Telegram stars */}
+      <path
+        className={animate ? 'aurora-star-twinkle' : undefined}
+        style={{ '--star-dur': '2.1s', '--star-delay': '0s' } as React.CSSProperties}
+        d="M31.5 7.5L32.6 10.6L35.7 11.7L32.6 12.8L31.5 15.9L30.4 12.8L27.3 11.7L30.4 10.6Z"
+        fill="#FFF4B0"
+      />
+      <path
+        className={animate ? 'aurora-star-twinkle' : undefined}
+        style={{ '--star-dur': '2.6s', '--star-delay': '0.7s' } as React.CSSProperties}
+        d="M36.5 17.2L37.2 19.1L39.1 19.8L37.2 20.5L36.5 22.4L35.8 20.5L33.9 19.8L35.8 19.1Z"
+        fill="#7DE2FF"
+      />
+      <circle
+        cx="25.8"
+        cy="17.8"
+        r="1.15"
+        fill="#FFE680"
+        className={animate ? 'aurora-star-twinkle' : undefined}
+        style={{ '--star-dur': '1.9s', '--star-delay': '1.15s' } as React.CSSProperties}
+      />
+    </svg>
+  );
+};
 
 export const HomeView: React.FC<HomeViewProps> = ({
+  session,
   shelves,
   isLoading,
   streakDays,
@@ -86,6 +253,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPoster,
   onSearchMood,
 }) => {
+  const [clockMinute, setClockMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const id = window.setInterval(() => setClockMinute(Math.floor(Date.now() / 60_000)), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const greeting = useMemo(() => formatHomeGreeting(session, new Date(clockMinute * 60_000)), [session, clockMinute]);
+
   // Exact Aurora iOS Speed Dial priority: Recent -> Home feed tracks (6 items)
   const speedDialTracks = useMemo(() => {
     const combined: Track[] = [];
@@ -196,13 +371,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]">
-      {/* Exact Aurora iOS Header: subtle "Beranda" + bold greeting */}
+      {/* Time-aware greeting with first name (when signed in) + animated Telegram-style SVG emoji */}
       <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <div className="text-[13px] font-semibold text-white/65">Beranda</div>
-          <h1 className="text-[32px] font-bold tracking-tight text-white leading-none">
-            {greetingLabel()}
-          </h1>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="text-[32px] font-bold tracking-tight text-white leading-tight truncate">
+              {greeting.text}
+            </h1>
+            <TelegramGreetingEmoji period={greeting.period} />
+          </div>
         </div>
 
         <TactileBounceButton

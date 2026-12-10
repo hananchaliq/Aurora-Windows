@@ -504,8 +504,15 @@ export async function fetchNextUpTracks(
   for (const t of tabs) {
     const tab = t?.tabRenderer;
     const title = (tab?.title || '').toLowerCase();
-    if (title.includes('lirik') || title.includes('lyric')) {
-      lyricsBrowseId = tab?.endpoint?.browseEndpoint?.browseId;
+    const endpointBrowseId = tab?.endpoint?.browseEndpoint?.browseId;
+    if (
+      (typeof endpointBrowseId === 'string' && endpointBrowseId.startsWith('MPLYt')) ||
+      title.includes('lirik') ||
+      title.includes('lyric')
+    ) {
+      if (typeof endpointBrowseId === 'string' && endpointBrowseId.length > 0) {
+        lyricsBrowseId = endpointBrowseId;
+      }
     }
     const items =
       tab?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
@@ -641,11 +648,19 @@ function findSyncVaultBrowseIdInTree(root: any): string | null {
 }
 
 function extractSyncBlobFromTree(root: any): string | null {
-  let best: string | null = null;
+  let bestV2: string | null = null;
+  let bestV1: string | null = null;
   function consider(candidate: string) {
-    if (!candidate.includes('AURORA_SYNC_V1:')) return;
-    if (!best || candidate.length > best.length) {
-      best = candidate;
+    if (candidate.includes('AURORA_SYNC_V2:')) {
+      if (!bestV2 || candidate.length > bestV2.length) {
+        bestV2 = candidate;
+      }
+      return;
+    }
+    if (candidate.includes('AURORA_SYNC_V1:')) {
+      if (!bestV1 || candidate.length > bestV1.length) {
+        bestV1 = candidate;
+      }
     }
   }
   function walk(node: any) {
@@ -667,7 +682,7 @@ function extractSyncBlobFromTree(root: any): string | null {
     }
   }
   walk(root);
-  return best;
+  return bestV2 ?? bestV1;
 }
 
 export async function readAuroraSyncVault(
@@ -756,4 +771,93 @@ export async function setLikeStatus(videoId: string, like: boolean, session?: YT
   const endpoint = like ? 'like/like' : 'like/removelike';
   await innerTubePost(endpoint, { target: { videoId } }, INNERTUBE_PROFILES.webRemix, session);
   return true;
+}
+
+const YT_NO_LYRICS_PATTERNS = [
+  /^lyrics?\s+(not\s+available|unavailable)/i,
+  /^lirik\s+tidak\s+tersedia/i,
+  /^no\s+lyrics/i,
+];
+
+/**
+ * Pure extractor for YouTube Music InnerTube `browse` (`MPLYt...`) responses.
+ * Extracts clean plain lyrics text from `musicDescriptionShelfRenderer` or `timedLyricsData`.
+ */
+export function extractYTMusicLyricsFromBrowse(json: unknown): string | null {
+  if (!json || typeof json !== 'object') return null;
+
+  let foundPlain: string | null = null;
+  const timedLines: string[] = [];
+
+  function walk(node: any): void {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (node.musicDescriptionShelfRenderer?.description) {
+      const text = runsText(node.musicDescriptionShelfRenderer.description).trim();
+      if (text && (!foundPlain || text.length > foundPlain.length)) {
+        foundPlain = text;
+      }
+    }
+    if (typeof node.lyricsData?.lyrics === 'string' && node.lyricsData.lyrics.trim()) {
+      const text = node.lyricsData.lyrics.trim();
+      if (!foundPlain || text.length > foundPlain.length) {
+        foundPlain = text;
+      }
+    }
+    if (Array.isArray(node.timedLyricsData)) {
+      for (const entry of node.timedLyricsData) {
+        if (typeof entry?.lyricLine === 'string' && entry.lyricLine.trim()) {
+          timedLines.push(entry.lyricLine.trim());
+        }
+      }
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') walk(val);
+    }
+  }
+
+  walk(json);
+
+  const candidate = foundPlain || (timedLines.length >= 4 ? timedLines.join('\n') : '');
+  if (!candidate) return null;
+
+  const cleanedLines = candidate
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^source:\s*/i.test(l) && !/^sumber:\s*/i.test(l));
+
+  if (cleanedLines.length < 4) return null;
+  const joined = cleanedLines.join('\n');
+  if (joined.length < 30 || YT_NO_LYRICS_PATTERNS.some((re) => re.test(joined))) {
+    return null;
+  }
+  return joined;
+}
+
+/**
+ * Fetches native YouTube Music plain lyrics via InnerTube `next` -> `browse` (`MPLYt...`).
+ */
+export async function fetchYTMusicPlainLyrics(
+  videoId: string,
+  session?: YTMusicCookieSession | null
+): Promise<string | null> {
+  const cleanId = String(videoId || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(cleanId)) return null;
+  try {
+    const nextRes = await fetchNextUpTracks(cleanId, undefined, session);
+    const browseId = nextRes.lyricsBrowseId;
+    if (!browseId) return null;
+    const browseJson = await innerTubePost(
+      'browse',
+      { browseId },
+      INNERTUBE_PROFILES.webRemix,
+      session
+    );
+    return extractYTMusicLyricsFromBrowse(browseJson);
+  } catch {
+    return null;
+  }
 }

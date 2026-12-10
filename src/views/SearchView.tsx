@@ -29,7 +29,7 @@ interface SearchViewProps {
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
   localPlaylists: LocalPlaylist[];
-  onPlayTrack: (track: Track, list: Track[], source: 'search' | 'home') => void;
+  onPlayTrack: (track: Track, list: Track[], source: 'search' | 'home') => Promise<void> | void;
   onOpenCollection: (item: MusicCollectionItem) => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
@@ -40,12 +40,51 @@ interface SearchViewProps {
   onOpenPoster: (track: Track) => void;
 }
 
+const SOURCE_SCOPES: Array<{ id: SearchScope; label: string }> = [
+  { id: 'semua', label: 'Semua' },
+  { id: 'youtube', label: 'YT Music' },
+  { id: 'spotify', label: 'Spotify' },
+  { id: 'perangkat', label: 'Perangkat' },
+];
+
 const FILTERS: Array<{ id: SearchFilter; label: string }> = [
   { id: 'songs', label: 'Lagu' },
   { id: 'playlists', label: 'Playlist' },
   { id: 'albums', label: 'Album' },
   { id: 'artists', label: 'Artis' },
 ];
+
+function dedupeDualSourceTracks(ytTracks: Track[], spotifyTracks: Track[]): Track[] {
+  const out: Track[] = [];
+  const seenKeys = new Set<string>();
+  const makeKey = (t: Track) =>
+    `${t.title.toLowerCase().replace(/[^a-z0-9]+/g, '')}::${t.artist
+      .toLowerCase()
+      .split(/[,&]/)[0]
+      .replace(/[^a-z0-9]+/g, '')}`;
+
+  // Interleave YT Music and Spotify cleanly so both catalogs shine side-by-side
+  const maxLen = Math.max(ytTracks.length, spotifyTracks.length);
+  for (let i = 0; i < maxLen; i++) {
+    const yt = ytTracks[i];
+    if (yt) {
+      const k = makeKey(yt);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        out.push({ ...yt, source: 'youtube' });
+      }
+    }
+    const sp = spotifyTracks[i];
+    if (sp) {
+      const k = makeKey(sp);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        out.push({ ...sp, source: 'spotify' });
+      }
+    }
+  }
+  return out;
+}
 
 export const SearchView: React.FC<SearchViewProps> = ({
   query,
@@ -70,10 +109,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onCreatePlaylistWithTrack,
   onOpenPoster,
 }) => {
-  const [scope, setScope] = useState<SearchScope>('youtube');
+  const [scope, setScope] = useState<SearchScope>('semua');
   const [filter, setFilter] = useState<SearchFilter>('songs');
   const [results, setResults] = useState<SearchResults>({ tracks: [], collections: [] });
   const [isSearching, setIsSearching] = useState(false);
+  const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -98,23 +138,64 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (!trimmed || scope !== 'youtube') return;
+    if (!trimmed || scope === 'perangkat') return;
 
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setIsSearching(true);
       try {
-        if (window.auroraAPI) {
-          const res = await window.auroraAPI.yt.search(trimmed, filter);
-          if (!cancelled) setResults(res);
-        } else {
+        const api = window.auroraAPI;
+        if (!api) {
           const q = trimmed.toLowerCase();
+          const demoMatched = DEMO_TRACKS.filter(
+            (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)
+          );
           if (!cancelled) {
             setResults({
-              tracks: DEMO_TRACKS.filter(
-                (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)
-              ),
-              collections: DEMO_COLLECTIONS.filter((c) => c.title.toLowerCase().includes(q)),
+              tracks:
+                scope === 'spotify'
+                  ? demoMatched.map((t) => ({ ...t, source: 'spotify', spotifyId: t.id }))
+                  : demoMatched,
+              collections:
+                scope === 'spotify'
+                  ? []
+                  : DEMO_COLLECTIONS.filter((c) => c.title.toLowerCase().includes(q)),
+            });
+          }
+          return;
+        }
+
+        if (scope === 'youtube') {
+          const res = await api.yt.search(trimmed, filter);
+          if (!cancelled) setResults(res);
+        } else if (scope === 'spotify') {
+          const spTracks = await api.spotify.search(trimmed).catch(() => []);
+          if (!cancelled) {
+            setResults({
+              tracks: Array.isArray(spTracks) ? spTracks : [],
+              collections: [],
+            });
+          }
+        } else {
+          // Dual-source "Semua" mode: fetch YT Music + Spotify catalog in parallel
+          const [ytRes, spRes] = await Promise.allSettled([
+            api.yt.search(trimmed, filter),
+            filter === 'songs' ? api.spotify.search(trimmed) : Promise.resolve([]),
+          ]);
+          const ytData: SearchResults =
+            ytRes.status === 'fulfilled' && ytRes.value
+              ? ytRes.value
+              : { tracks: [], collections: [] };
+          const spTracks: Track[] =
+            spRes.status === 'fulfilled' && Array.isArray(spRes.value) ? spRes.value : [];
+
+          if (!cancelled) {
+            setResults({
+              tracks:
+                filter === 'songs'
+                  ? dedupeDualSourceTracks(ytData.tracks, spTracks)
+                  : ytData.tracks,
+              collections: ytData.collections,
             });
           }
         }
@@ -131,11 +212,31 @@ export const SearchView: React.FC<SearchViewProps> = ({
     };
   }, [query, scope, filter]);
 
+  const handlePlaySearchTrack = async (track: Track) => {
+    if (track.source === 'spotify' && track.id.startsWith('sp_')) {
+      setResolvingTrackId(track.id);
+      try {
+        await onPlayTrack(track, results.tracks, 'search');
+      } finally {
+        setResolvingTrackId((cur) => (cur === track.id ? null : cur));
+      }
+      return;
+    }
+    void onPlayTrack(track, results.tracks, 'search');
+  };
+
+  const searchingLabel =
+    scope === 'spotify'
+      ? 'Mencari di katalog Spotify...'
+      : scope === 'semua'
+        ? 'Mencari di YouTube Music & Spotify...'
+        : 'Mencari di YouTube Music...';
+
   return (
     <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
       <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Cari</h1>
 
-      {/* Exact Aurora iOS Search Capsule + Segmented YouTube | Perangkat toggle with layoutId gliding pill */}
+      {/* Search Capsule + Dual-Source Switcher Pill Bar (Semua | YT Music | Spotify | Perangkat) */}
       <div className="space-y-3 max-w-[680px]">
         <div className="relative flex items-center">
           <Search className="w-4 h-4 text-white/50 absolute left-4 pointer-events-none" />
@@ -144,7 +245,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             aria-label="Cari lagu, album, atau artis"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Cari lagu, album, artis..."
+            placeholder="Cari lagu, album, artis, atau tempel link Spotify..."
             className="w-full h-11 pl-11 pr-10 rounded-full bg-[#18191e] border border-white/[0.08] text-[14px] text-white placeholder:text-white/45 outline-none focus:border-white/25 transition-colors"
           />
           {query && (
@@ -159,32 +260,40 @@ export const SearchView: React.FC<SearchViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 p-1 rounded-full bg-[#18191e] border border-white/[0.06] max-w-[320px]">
-          {(['youtube', 'perangkat'] as SearchScope[]).map((s) => {
-            const active = scope === s;
+        <div className="inline-grid grid-cols-4 p-1 rounded-full bg-[#18191e] border border-white/[0.06] w-full max-w-[440px]">
+          {SOURCE_SCOPES.map((s) => {
+            const active = scope === s.id;
             return (
               <button
-                key={s}
+                key={s.id}
                 type="button"
-                onClick={() => setScope(s)}
-                className={`relative py-1.5 rounded-full text-[13px] font-semibold transition-colors ${
-                  active ? 'text-white' : 'text-white/60 hover:text-white'
+                onClick={() => setScope(s.id)}
+                className={`relative py-1.5 px-2 rounded-full text-[12.5px] font-semibold transition-colors ${
+                  active
+                    ? s.id === 'spotify'
+                      ? 'text-[#1ed760]'
+                      : 'text-white'
+                    : 'text-white/60 hover:text-white'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="searchScopePill"
                     transition={AURORA_SPRINGS.navLens}
-                    className="absolute inset-0 rounded-full bg-[#252630] border border-white/[0.08]"
+                    className={`absolute inset-0 rounded-full border ${
+                      s.id === 'spotify'
+                        ? 'bg-[#1DB954]/15 border-[#1DB954]/35'
+                        : 'bg-[#252630] border-white/[0.08]'
+                    }`}
                   />
                 )}
-                <span className="relative z-10">{s === 'youtube' ? 'YouTube' : 'Perangkat'}</span>
+                <span className="relative z-10">{s.label}</span>
               </button>
             );
           })}
         </div>
 
-        {scope === 'youtube' && query.trim() && (
+        {(scope === 'youtube' || scope === 'semua') && query.trim() && (
           <div className="flex items-center gap-2">
             {FILTERS.map((f) => {
               const active = filter === f.id;
@@ -212,7 +321,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         )}
       </div>
 
-      {/* Exact Aurora iOS Idle State: "Terakhir diputar" + "Paling sering diputar" */}
+      {/* Idle State: "Terakhir diputar" + "Paling sering diputar" */}
       {!query.trim() ? (
         <div className="space-y-6 pt-2">
           {recentlyPlayed.length > 0 && (
@@ -225,7 +334,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     pressedScale={0.96}
                     hoverLift={-3}
                     showSpecularSheen={false}
-                    onClick={() => onPlayTrack(track, recentlyPlayed, 'home')}
+                    onClick={() => void onPlayTrack(track, recentlyPlayed, 'home')}
                     className="group shrink-0 w-[140px] text-left space-y-1.5 rounded-[12px]"
                   >
                     <div className="w-[140px] h-[140px] rounded-[12px] overflow-hidden bg-[#18191e]">
@@ -258,7 +367,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     isOffline={offlineIds.has(stat.track.id)}
                     isDownloading={downloadingIds.has(stat.track.id)}
                     onPlay={() =>
-                      onPlayTrack(
+                      void onPlayTrack(
                         stat.track,
                         topStats.map((s) => s.track),
                         'home'
@@ -280,22 +389,24 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
           {recentlyPlayed.length === 0 && topStats.length === 0 && (
             <div className="flex flex-wrap gap-2 pt-2">
-              {['Tulus', 'Phonk Slowed', 'The Weeknd', 'Lofi Senja', 'Nadin Amizah', 'Acoustic'].map((tag) => (
-                <TactileGlassButton
-                  key={tag}
-                  pressedScale={0.94}
-                  hoverLift={-1}
-                  onClick={() => onQueryChange(tag)}
-                  className="px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] text-white/85 transition-colors"
-                >
-                  {tag}
-                </TactileGlassButton>
-              ))}
+              {['Tulus', 'Phonk Slowed', 'The Weeknd', 'Lofi Senja', 'Nadin Amizah', 'Acoustic'].map(
+                (tag) => (
+                  <TactileGlassButton
+                    key={tag}
+                    pressedScale={0.94}
+                    hoverLift={-1}
+                    onClick={() => onQueryChange(tag)}
+                    className="px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] text-white/85 transition-colors"
+                  >
+                    {tag}
+                  </TactileGlassButton>
+                )
+              )}
             </div>
           )}
         </div>
       ) : isSearching ? (
-        <div className="text-[13px] text-white/55 py-10">Mencari di YouTube Music...</div>
+        <div className="text-[13px] text-white/55 py-10">{searchingLabel}</div>
       ) : (
         <div className="space-y-6">
           {results.collections.length > 0 && (
@@ -339,12 +450,21 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   key={`${track.id}_${idx}`}
                   track={track}
                   index={idx}
-                  isCurrent={currentTrack?.id === track.id}
+                  isCurrent={
+                    currentTrack?.id === track.id ||
+                    Boolean(
+                      track.spotifyId &&
+                        currentTrack?.spotifyId &&
+                        currentTrack.spotifyId === track.spotifyId
+                    )
+                  }
                   isPlaying={isPlaying}
+                  isResolving={resolvingTrackId === track.id}
+                  sourceBadge={track.source === 'spotify' ? 'spotify' : undefined}
                   isLiked={likedIds.has(track.id)}
                   isOffline={offlineIds.has(track.id)}
                   isDownloading={downloadingIds.has(track.id)}
-                  onPlay={() => onPlayTrack(track, results.tracks, 'search')}
+                  onPlay={() => void handlePlaySearchTrack(track)}
                   onToggleLike={() => onToggleLike(track)}
                   onDownload={() => onDownload(track)}
                   onAddNext={() => onAddNext(track)}

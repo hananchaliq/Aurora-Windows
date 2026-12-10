@@ -14,7 +14,7 @@ export type RightPanelTab = 'lyrics' | 'chords' | 'queue' | 'sync';
 export type ShuffleMode = 'off' | 'standard' | 'smart';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type QueueSource = 'home' | 'search' | 'playlist' | 'library';
-export type SearchScope = 'youtube' | 'perangkat';
+export type SearchScope = 'semua' | 'youtube' | 'spotify' | 'perangkat';
 export type SearchFilter = 'songs' | 'playlists' | 'albums' | 'artists';
 export type AudioQuality = 'high' | 'balanced' | 'dataSaver';
 export type LyricsTranslateLang = 'off' | 'id' | 'en';
@@ -115,6 +115,8 @@ export interface Track {
   playlistId?: string;
   isExplicit?: boolean;
   playCountEstimate?: number;
+  source?: 'youtube' | 'spotify';
+  spotifyId?: string;
 }
 
 export interface MusicCollectionItem {
@@ -133,6 +135,7 @@ export interface LocalPlaylist {
   isSyncedWithYTMusic: boolean;
   remotePlaylistId?: string;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface HomeShelf {
@@ -374,12 +377,44 @@ export const AUDIO_EFFECT_TEMPLATES: AudioEffectTemplate[] = [
   },
 ];
 
+export type OfflineCacheLimitMB = 100 | 250 | 500 | 0;
+
+export interface OfflineStorageStats {
+  usedBytes: number;
+  trackCount: number;
+  maxCacheMB: OfflineCacheLimitMB;
+}
+
+export interface BatchDownloadState {
+  playlistId: string;
+  completed: number;
+  total: number;
+  failed: number;
+  active: boolean;
+}
+
+export interface AppUpdateInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  changelog: string;
+  downloadUrl: string;
+  checkedAt: number;
+}
+
+export type ListenRoomMode = 'internet' | 'lan';
+
 export interface ListenRoomState {
   isActive: boolean;
   isHost: boolean;
+  mode: ListenRoomMode;
   roomCode: string;
   hostAddress: string;
+  shareUrl?: string;
+  hostName?: string;
   peersCount: number;
+  clockOffsetMs?: number;
+  driftMs?: number;
   statusMessage: string;
 }
 

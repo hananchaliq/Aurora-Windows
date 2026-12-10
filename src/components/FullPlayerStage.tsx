@@ -23,10 +23,12 @@ import {
 import { KaraokeLineText } from './KaraokeLineText';
 import {
   AURORA_SPRINGS,
+  BeatReactiveGlow,
   DoubleTapHeartBurst,
   LiveAudioVisualizerBars,
   TactileBounceButton,
   TactileGlassButton,
+  smoothScrollContainerTo,
 } from './AuroraMotion';
 
 export type FullPlayerCenterMode = 'cover' | 'lyrics' | 'chords' | 'queue';
@@ -100,7 +102,14 @@ export const FullPlayerCoverArtwork: React.FC<CoverStageProps> = ({
   };
 
   return (
-    <div className="flex flex-col items-center justify-center" style={{ perspective: 1100 }}>
+    <div className="relative flex flex-col items-center justify-center" style={{ perspective: 1100 }}>
+      {/* Subtle beat-reactive ambient halo behind album artwork (0% overhead when paused) */}
+      <BeatReactiveGlow
+        isPlaying={isPlaying}
+        color="rgba(107, 220, 255, 0.24)"
+        intensity={0.62}
+        className="absolute -inset-6 rounded-[36px] blur-3xl"
+      />
       <motion.div
         drag="x"
         dragConstraints={{ left: 0, right: 0 }}
@@ -237,6 +246,7 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
   const resumeTimerRef = useRef<number | null>(null);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     setTranspose(0);
@@ -247,6 +257,7 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
   useEffect(() => {
     return () => {
       if (resumeTimerRef.current !== null) window.clearTimeout(resumeTimerRef.current);
+      cancelScrollRef.current?.();
     };
   }, []);
 
@@ -259,25 +270,27 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
     const container = lyricsContainerRef.current;
     const el = activeLyricRef.current;
     if (!container || !el) return;
+    cancelScrollRef.current?.();
     const targetTop = Math.max(0, el.offsetTop - container.clientHeight * 0.36);
-    container.scrollTo({
-      top: targetTop,
-      behavior: instant || prefersReduced ? 'auto' : 'smooth',
-    });
+    if (instant || prefersReduced) {
+      container.scrollTop = targetTop;
+      cancelScrollRef.current = null;
+    } else {
+      cancelScrollRef.current = smoothScrollContainerTo(container, targetTop, 560);
+    }
   };
 
   useEffect(() => {
     if (centerMode !== 'lyrics' || activeIdx < 0 || userScrollPaused) return;
     const raf = window.requestAnimationFrame(() => scrollToActiveLyric(false));
-    // Also snap once AnimatePresence mode="wait" completes mounting the lyrics container
-    const postEnterTimer = window.setTimeout(() => scrollToActiveLyric(true), 240);
     return () => {
       window.cancelAnimationFrame(raf);
-      window.clearTimeout(postEnterTimer);
+      cancelScrollRef.current?.();
     };
   }, [activeIdx, centerMode, track.id, userScrollPaused, prefersReduced]);
 
   const handleManualLyricsScroll = () => {
+    cancelScrollRef.current?.();
     setUserScrollPaused(true);
     if (resumeTimerRef.current !== null) window.clearTimeout(resumeTimerRef.current);
     resumeTimerRef.current = window.setTimeout(() => setUserScrollPaused(false), 3500);
@@ -321,7 +334,9 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
             <div className="flex items-center justify-between gap-3 pb-3">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.10] text-[11.5px] font-semibold text-white/85">
                 <Sparkles className="w-3.5 h-3.5 text-[#4CC9F0]" />
-                <span>{lyrics?.isSynced ? 'Lirik Sinkron' : 'Lirik Lagu'}</span>
+                <span>
+                  {lyrics?.isSynced ? 'Lirik Sinkron' : lyrics?.source || 'Lirik Lagu'}
+                </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -382,16 +397,38 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
               >
                 {isLoadingLyrics ? (
                   <div className="text-[14px] text-white/55 text-center py-20">
-                    Mencari lirik sinkron yang akurat...
+                    Mencari lirik lagu...
                   </div>
                 ) : !lyrics || lyrics.lines.length === 0 ? (
                   <div className="text-center py-20 space-y-2 max-w-[360px] mx-auto">
                     <div className="font-display text-[17px] font-bold text-white/85">
-                      Lirik sinkron tidak tersedia
+                      Lirik tidak tersedia
                     </div>
                     <p className="text-[13px] text-white/50 leading-relaxed">
-                      Aurora hanya menampilkan lirik dengan sinkronisasi akurat agar tidak salah atau meleset.
+                      Lirik untuk lagu atau trek instrumental ini belum tersedia saat ini.
                     </p>
+                  </div>
+                ) : !lyrics.isSynced ? (
+                  <div className="space-y-4">
+                    {lyrics.lines.map((line, idx) => (
+                      <div key={line.id} className="px-1 py-0.5 text-left">
+                        <KaraokeLineText
+                          text={line.text}
+                          lineStart={0}
+                          lineEnd={1}
+                          currentTime={0}
+                          isActive={false}
+                          isPast={false}
+                          isSynced={false}
+                          size="lg"
+                        />
+                        {translateLang !== 'off' && (
+                          <span className="block mt-1.5 text-[14.5px] font-medium text-[#4CC9F0]/80">
+                            {isTranslatingLyrics ? 'Menerjemahkan...' : translatedLines?.[idx] || ''}
+                          </span>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   lyrics.lines.map((line, idx) => {
@@ -430,6 +467,7 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
                           currentTime={currentTime}
                           isActive={isActive}
                           isPast={isPast}
+                          isSynced
                           size="lg"
                         />
                         {translateLang !== 'off' && (
@@ -596,16 +634,18 @@ export const FullPlayerStage: React.FC<FullPlayerStageProps> = ({
                 <div className="inline-flex items-center gap-1 bg-white/[0.08] backdrop-blur-xl rounded-full px-2 py-0.5 border border-white/[0.10]">
                   <button
                     type="button"
-                    aria-label="Turunkan transpose"
+                    aria-label="Turunkan nada"
                     onClick={() => setTranspose((v) => Math.max(-6, v - 1))}
                     className="px-1.5 text-white hover:text-[#4CC9F0]"
                   >
                     −
                   </button>
-                  <span className="font-mono-num text-[11.5px]">Tr {transpose}</span>
+                  <span className="font-mono-num text-[11.5px]">
+                    Geser {transpose > 0 ? `+${transpose}` : transpose}
+                  </span>
                   <button
                     type="button"
-                    aria-label="Naikkan transpose"
+                    aria-label="Naikkan nada"
                     onClick={() => setTranspose((v) => Math.min(6, v + 1))}
                     className="px-1.5 text-white hover:text-[#4CC9F0]"
                   >

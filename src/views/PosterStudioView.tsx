@@ -17,6 +17,8 @@ import {
   Sliders,
   LayoutGrid,
   Trash2,
+  Smartphone,
+  Info,
 } from 'lucide-react';
 import {
   formatDuration,
@@ -137,9 +139,9 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   }, []);
 
   // 3D Tilt & Liquid Glass controls
-  const [liquidIntensity, setLiquidIntensity] = useState(0.76);
-  const [glintIntensity, setGlintIntensity] = useState(0.92);
-  const [subjectDepthShadow, setSubjectDepthShadow] = useState(0.72);
+  const [liquidIntensity, setLiquidIntensity] = useState(0.8);
+  const [glintIntensity, setGlintIntensity] = useState(0.88);
+  const [subjectDepthShadow, setSubjectDepthShadow] = useState(0.9);
   const [bgBlur, setBgBlur] = useState(0);
   const [livePhotoPreview, setLivePhotoPreview] = useState(false);
   const [animPhase, setAnimPhase] = useState(0);
@@ -156,11 +158,11 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   const [progressRatio, setProgressRatio] = useState(0.42);
   const [showControls, setShowControls] = useState(true);
   const [showHeart, setShowHeart] = useState(true);
-  const [showWatermark, setShowWatermark] = useState(true);
   const [clipStart, setClipStart] = useState(Math.floor(currentTime));
   const [clipDuration, setClipDuration] = useState(12);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportModeActive, setExportModeActive] = useState<'mp4' | 'livePhoto' | null>(null);
 
   // Dragging refs
   const dragStateRef = useRef<{
@@ -305,7 +307,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         glintIntensity,
         subjectDepthShadow,
         subjectPopOut,
-        showWatermark,
         animPhase,
         isLiveMotion: livePhotoPreview,
         watermarkImg,
@@ -330,7 +331,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         progressRatio,
         showControls,
         showHeart,
-        showWatermark,
         depthCutout: subjectPopOut,
       });
     }
@@ -348,7 +348,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     glintIntensity,
     subjectDepthShadow,
     subjectPopOut,
-    showWatermark,
     animPhase,
     livePhotoPreview,
     watermarkImg,
@@ -547,7 +546,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         glintIntensity,
         subjectDepthShadow,
         subjectPopOut,
-        showWatermark,
         animPhase: phase,
         isLiveMotion: isLive,
         watermarkImg,
@@ -572,7 +570,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         progressRatio,
         showControls,
         showHeart,
-        showWatermark,
         depthCutout: subjectPopOut,
       });
     }
@@ -601,30 +598,39 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     }
   };
 
+  const captureLiveMotionFrames = async (
+    labelPrefix: string
+  ): Promise<{ frames: string[]; keyFrameDataUrl: string; fps: number }> => {
+    const fps = 24;
+    const totalFrames = 72; // Smooth 3.0s seamless cyclic loop
+    const frames: string[] = [];
+    const reusableCanvas = document.createElement('canvas');
+    for (let i = 0; i < totalFrames; i++) {
+      const phase = i / totalFrames;
+      const frameCanvas = renderCleanExportCanvas(phase, reusableCanvas, true);
+      frames.push(frameCanvas.toDataURL('image/jpeg', 0.92));
+      if (i % 12 === 0) {
+        setExportStatus(`${labelPrefix} (${Math.round(((i + 1) / totalFrames) * 100)}%)...`);
+        await new Promise((r) => window.setTimeout(r, 0));
+      }
+    }
+    const keyFrameDataUrl = renderCleanExportCanvas(0, reusableCanvas, false).toDataURL('image/jpeg', 0.95);
+    return { frames, keyFrameDataUrl, fps };
+  };
+
   const handleExportLiveMotion = async () => {
     if (!window.auroraAPI) {
-      setExportStatus('Ekspor Live Photo Motion MP4 tersedia di aplikasi desktop Aurora.');
+      setExportStatus('Ekspor Video 3D (MP4) tersedia di aplikasi desktop Aurora.');
       return;
     }
     setIsExporting(true);
+    setExportModeActive('mp4');
     try {
       const primaryTrack = cards[0]?.track || track;
       if (template === 'depthCollage') {
-        setExportStatus('Merender 72 frame Live Photo 3D + Kilau Liquid Glass...');
-        const fps = 24;
-        const totalFrames = 72; // Smooth 3.0s seamless cyclic loop!
-        const frames: string[] = [];
-        const reusableCanvas = document.createElement('canvas');
-        for (let i = 0; i < totalFrames; i++) {
-          const phase = i / totalFrames;
-          const frameCanvas = renderCleanExportCanvas(phase, reusableCanvas, true);
-          frames.push(frameCanvas.toDataURL('image/jpeg', 0.92));
-          if (i % 12 === 0) {
-            setExportStatus(`Merender Live Photo 3D (${Math.round(((i + 1) / totalFrames) * 100)}%)...`);
-            await new Promise((r) => window.setTimeout(r, 0));
-          }
-        }
-        setExportStatus('Mengemas Live Photo Motion MP4 + Audio (FFmpeg)...');
+        setExportStatus('Merender 72 frame Video 3D + Kilau Kaca Transparan...');
+        const { frames, fps } = await captureLiveMotionFrames('Merender Video 3D');
+        setExportStatus('Mengemas Video 3D (MP4) + Audio (FFmpeg)...');
         const res = await window.auroraAPI.poster.exportLiveMotionMP4({
           frames,
           fps,
@@ -632,8 +638,8 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
           trackTitle: primaryTrack?.title || 'Aurora_LivePhoto',
           clipStartSeconds: clipStart,
         });
-        if (res.saved) setExportStatus(`Live Photo Motion MP4 berhasil disimpan: ${res.filePath}`);
-        else if (res.error) setExportStatus(`Gagal ekspor Live Photo: ${res.error}`);
+        if (res.saved) setExportStatus(`Video 3D (MP4) berhasil disimpan: ${res.filePath}`);
+        else if (res.error) setExportStatus(`Gagal ekspor Video 3D: ${res.error}`);
         else setExportStatus('Ekspor dibatalkan.');
       } else if (primaryTrack) {
         setExportStatus('Merender Video 1080p MP4 + Musik (FFmpeg)...');
@@ -650,9 +656,45 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         else setExportStatus('Ekspor dibatalkan.');
       }
     } catch (err) {
-      setExportStatus(err instanceof Error ? err.message : 'Gagal mengekspor Live Photo Motion.');
+      setExportStatus(err instanceof Error ? err.message : 'Gagal mengekspor Video 3D.');
     } finally {
       setIsExporting(false);
+      setExportModeActive(null);
+    }
+  };
+
+  const handleExportLivePhotoBundle = async () => {
+    if (!window.auroraAPI?.poster.exportLivePhotoBundle) {
+      setExportStatus('Ekspor Paket Live Photo (.jpg + .mov) tersedia di aplikasi desktop Aurora.');
+      return;
+    }
+    setIsExporting(true);
+    setExportModeActive('livePhoto');
+    try {
+      const primaryTrack = cards[0]?.track || track;
+      setExportStatus('Merender 72 frame Paket Live Photo (.jpg + .mov)...');
+      const { frames, keyFrameDataUrl, fps } = await captureLiveMotionFrames('Merender Live Photo');
+      setExportStatus('Menyusun paket Live Photo (.jpg + .mov) dengan metadata Apple/Android...');
+      const res = await window.auroraAPI.poster.exportLivePhotoBundle({
+        frames,
+        keyFrameDataUrl,
+        fps,
+        trackId: primaryTrack?.id,
+        trackTitle: primaryTrack?.title || 'Aurora',
+        clipStartSeconds: clipStart,
+      });
+      if (res.saved) {
+        setExportStatus(`Paket Live Photo (.jpg + .mov) tersimpan di folder: ${res.filePath}`);
+      } else if (res.error) {
+        setExportStatus(`Gagal ekspor Live Photo: ${res.error}`);
+      } else {
+        setExportStatus('Ekspor Live Photo dibatalkan.');
+      }
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : 'Gagal mengekspor Paket Live Photo.');
+    } finally {
+      setIsExporting(false);
+      setExportModeActive(null);
     }
   };
 
@@ -1220,38 +1262,21 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <div className="text-[12px] font-semibold text-white/60">Rasio Poster</div>
-                  <div className="flex items-center gap-1.5">
-                    {(['9x16', '4x5', '1x1'] as PosterAspectId[]).map((a) => (
-                      <button
-                        key={a}
-                        type="button"
-                        onClick={() => setAspect(a)}
-                        className={`aurora-press px-3.5 py-1.5 rounded-full text-[12px] font-semibold ${
-                          aspect === a ? 'bg-white text-black' : 'bg-[#1e2028] text-white/75 hover:text-white'
-                        }`}
-                      >
-                        {a === '9x16' ? '9:16 Story' : a === '4x5' ? '4:5 Feed' : '1:1 Square'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[12px] font-semibold text-white/60">Watermark Transparan</div>
-                  <button
-                    type="button"
-                    onClick={() => setShowWatermark((v) => !v)}
-                    className={`aurora-press px-3.5 py-1.5 rounded-full text-[12px] font-semibold border ${
-                      showWatermark
-                        ? 'bg-white text-black border-white'
-                        : 'bg-[#1e2028] text-white/65 border-white/[0.08]'
-                    }`}
-                  >
-                    Ikon Aurora Transparan: {showWatermark ? 'Aktif' : 'Mati'}
-                  </button>
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-white/60">Rasio Poster</div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['9x16', '4x5', '1x1'] as PosterAspectId[]).map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() => setAspect(a)}
+                      className={`aurora-press px-3.5 py-1.5 rounded-full text-[12px] font-semibold ${
+                        aspect === a ? 'bg-white text-black' : 'bg-[#1e2028] text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {a === '9x16' ? '9:16 Story' : a === '4x5' ? '4:5 Feed' : '1:1 Square'}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -1359,8 +1384,9 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={isExporting}
                 onClick={() => void handleSavePNG()}
-                className="aurora-press py-2.5 px-4 rounded-full bg-[#1e2028] hover:bg-white/[0.14] text-[13px] font-semibold text-white flex items-center justify-center gap-2"
+                className="aurora-press py-2.5 px-4 rounded-full bg-[#1e2028] hover:bg-white/[0.14] text-[13px] font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-45"
               >
                 <Download className="w-4 h-4 text-white/80" />
                 <span>Simpan PNG 1080p</span>
@@ -1372,12 +1398,41 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
                 onClick={() => void handleExportLiveMotion()}
                 className="aurora-press py-2.5 px-4 rounded-full bg-white hover:bg-white/90 text-black text-[13px] font-bold flex items-center justify-center gap-2 disabled:opacity-45"
               >
-                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
+                {isExporting && exportModeActive === 'mp4' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Film className="w-4 h-4" />
+                )}
                 <span>
-                  {template === 'depthCollage' ? 'Unduh Live Photo (MP4)' : 'Ekspor Video MP4 + Musik'}
+                  {template === 'depthCollage' ? 'Ekspor Video 3D (MP4)' : 'Ekspor Video MP4 + Musik'}
                 </span>
               </button>
             </div>
+
+            {template === 'depthCollage' && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => void handleExportLivePhotoBundle()}
+                  className="aurora-press w-full py-2.5 px-4 rounded-full bg-[#4CC9F0]/15 hover:bg-[#4CC9F0]/25 border border-[#4CC9F0]/35 text-[13px] font-semibold text-[#6bdcff] flex items-center justify-center gap-2 disabled:opacity-45"
+                >
+                  {isExporting && exportModeActive === 'livePhoto' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Smartphone className="w-4 h-4" />
+                  )}
+                  <span>Ekspor Live Photo (HP iOS/Android)</span>
+                </button>
+
+                <div className="p-2.5 rounded-[12px] bg-[#15161c] border border-white/[0.08] text-[11.5px] text-white/65 leading-relaxed flex items-start gap-2">
+                  <Info className="w-4 h-4 shrink-0 text-[#4CC9F0] mt-0.5" />
+                  <span>
+                    Paket Live Photo (.jpg + .mov) dirancang untuk diputar interaktif di galeri HP (iOS &amp; Android). Untuk pemutaran langsung di Windows, gunakan ekspor Video 3D (MP4).
+                  </span>
+                </div>
+              </div>
+            )}
 
             {exportStatus && (
               <div className="p-2.5 rounded-[12px] bg-[#1e2028] border border-white/[0.08] text-[12px] text-white/85 flex items-center gap-2">

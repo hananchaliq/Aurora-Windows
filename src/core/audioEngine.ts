@@ -4,6 +4,7 @@ import {
   AudioEffectTemplateId,
   AudioQuality,
   AudioToneFilterMode,
+  BatchDownloadState,
   CloudSyncState,
   EQ_PRESETS,
   HomeShelf,
@@ -12,6 +13,8 @@ import {
   LyricsTranslateLang,
   MOOD_PRESETS,
   MusicCollectionItem,
+  OfflineCacheLimitMB,
+  OfflineStorageStats,
   OfflineTrackRecord,
   PlayHistoryEntry,
   PlaybackMoodPresetId,
@@ -33,6 +36,12 @@ import {
 import { buildTrackLyrics } from './lrcParser';
 import { buildMediaPositionState } from './mediaSessionUtils';
 import {
+  ZERO_AUDIO_ENERGY,
+  computeAudioEnergyFromBuffers,
+  smoothAudioEnergyFrame,
+  type AudioEnergyFrame,
+} from './audioEnergy';
+import {
   applyPlaylistDeletionTombstones,
   buildCloudSyncPayload,
   computeStreakFromDayKeys,
@@ -40,6 +49,10 @@ import {
   encodeCloudSyncBlob,
   mergeCloudSyncState,
 } from './cloudSync';
+import {
+  computeSyncDriftCorrection,
+  predictTargetPositionSeconds,
+} from './listenSyncMath';
 import {
   DEMO_COLLECTIONS,
   DEMO_HISTORY,
@@ -116,7 +129,9 @@ export interface AuroraPlayerSnapshot {
   likedTracks: Track[];
   localPlaylists: LocalPlaylist[];
   offlineTracks: OfflineTrackRecord[];
+  offlineStorageStats: OfflineStorageStats;
   downloadingIds: string[];
+  batchDownload: BatchDownloadState | null;
   history: PlayHistoryEntry[];
   statsById: Record<string, TrackPlayStat>;
   streakDays: number;
@@ -165,7 +180,13 @@ type AudioContextWithSinkId = AudioContext & {
   setSinkId?: (sinkId: string) => Promise<void>;
 };
 
-export { buildMediaPositionState };
+export {
+  ZERO_AUDIO_ENERGY,
+  buildMediaPositionState,
+  computeAudioEnergyFromBuffers,
+  smoothAudioEnergyFrame,
+  type AudioEnergyFrame,
+};
 
 interface PreloadedStreamEntry {
   streamUrl: string;
@@ -195,11 +216,6 @@ function saveJson(key: string, value: unknown): void {
 function todayKey(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function yesterdayKey(): string {
-  const d = new Date(Date.now() - 86_400_000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function createStereoHallImpulse(ctx: AudioContext, durationSec = 2.3, decay = 2.6): AudioBuffer {
@@ -242,7 +258,12 @@ export class AuroraAudioEngine {
   private gainNode: GainNode | null = null;
   private volumeGainNode: GainNode | null = null;
   private analyserNode: AnalyserNode | null = null;
-  private freqBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
+  private freqBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(128));
+  private timeDomainBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(256));
+  private energyListeners = new Set<(frame: AudioEnergyFrame) => void>();
+  private energyRafHandle: number | null = null;
+  private lastEnergyEmitAt = 0;
+  private smoothedEnergy: AudioEnergyFrame = ZERO_AUDIO_ENERGY;
   private spatialLfoHandle: number | null = null;
   private spatialPhase = 0;
   private playbackClockHandle: number | null = null;
@@ -262,9 +283,16 @@ export class AuroraAudioEngine {
   private sponsorSegments: SponsorBlockSegment[] = [];
   private skippedSegmentKeys = new Set<string>();
   private playGeneration = 0;
+  private playRequestGeneration = 0;
   private hydrateGeneration = 0;
   private seekResumePlaying = false;
   private pendingSeekSeconds: number | null = null;
+  private pendingRemoteSyncTarget: {
+    trackId: string;
+    targetPosition: number;
+    isPlaying: boolean;
+    capturedAtMs: number;
+  } | null = null;
   private sleepTimerHandle: number | null = null;
   private crossfadeTimerHandle: number | null = null;
   private lastTickTimestamp = 0;
@@ -272,6 +300,9 @@ export class AuroraAudioEngine {
   private streakCache: StreakRecord;
   private crossfadeInProgress = false;
   private isApplyingRemoteSync = false;
+  private listenSyncNudgeFactor = 1.0;
+  private batchDownloadCancelled = false;
+  private batchDownloadGeneration = 0;
   private preloadedStreams = new Map<string, PreloadedStreamEntry>();
   private unsubMediaKey: (() => void) | null = null;
   private unsubSyncState: (() => void) | null = null;
@@ -299,13 +330,16 @@ export class AuroraAudioEngine {
         : [0, 0, 0, 0, 0];
 
     this.streakCache = loadJson<StreakRecord>(STORAGE_KEYS.streak, {
-      days: 1,
-      lastDateKey: todayKey(),
+      days: 0,
+      lastDateKey: '',
       totalSeconds: 0,
       activeDayKeys: [],
     });
     if (!Array.isArray(this.streakCache.activeDayKeys)) {
-      this.streakCache.activeDayKeys = this.streakCache.lastDateKey ? [this.streakCache.lastDateKey] : [];
+      this.streakCache.activeDayKeys =
+        this.streakCache.totalSeconds > 0 && this.streakCache.lastDateKey
+          ? [this.streakCache.lastDateKey]
+          : [];
     }
 
     const likedTracks = loadJson<Track[]>(STORAGE_KEYS.liked, []);
@@ -340,7 +374,7 @@ export class AuroraAudioEngine {
       duration: 0,
       volume,
       isMuted: volume === 0,
-      streamBadge: 'AAC • AD-FREE',
+      streamBadge: 'Aurora Music',
       playbackError: null,
       shuffleMode: prefs.shuffleMode ?? 'off',
       repeatMode: prefs.repeatMode ?? 'off',
@@ -379,7 +413,13 @@ export class AuroraAudioEngine {
       likedTracks,
       localPlaylists,
       offlineTracks: [],
+      offlineStorageStats: {
+        usedBytes: 0,
+        trackCount: 0,
+        maxCacheMB: 250,
+      },
       downloadingIds: [],
+      batchDownload: null,
       history,
       statsById,
       streakDays: computedStreak,
@@ -392,10 +432,11 @@ export class AuroraAudioEngine {
       listenRoom: {
         isActive: false,
         isHost: false,
+        mode: 'internet',
         roomCode: '',
         hostAddress: '',
         peersCount: 0,
-        statusMessage: 'Siap memulai sesi Dengar Bersama di jaringan Wi-Fi lokal.',
+        statusMessage: 'Siap memulai Dengar Bersama lintas Android, iOS & Windows.',
       },
     };
 
@@ -424,6 +465,68 @@ export class AuroraAudioEngine {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  public getAudioEnergy(): AudioEnergyFrame {
+    if (!this.state.isPlaying) return ZERO_AUDIO_ENERGY;
+    return this.smoothedEnergy;
+  }
+
+  public subscribeAudioEnergy(listener: (frame: AudioEnergyFrame) => void): () => void {
+    this.energyListeners.add(listener);
+    listener(this.state.isPlaying ? this.smoothedEnergy : ZERO_AUDIO_ENERGY);
+    this.syncAudioEnergyLoop();
+    return () => {
+      this.energyListeners.delete(listener);
+      if (this.energyListeners.size === 0) {
+        this.stopAudioEnergyLoop(false);
+      }
+    };
+  }
+
+  private syncAudioEnergyLoop(): void {
+    const shouldRun = this.state.isPlaying && !this.audio.paused && this.energyListeners.size > 0;
+    if (!shouldRun) {
+      this.stopAudioEnergyLoop(true);
+      return;
+    }
+    if (this.energyRafHandle !== null) return;
+
+    const tick = (ts: number) => {
+      if (!this.state.isPlaying || this.audio.paused || this.energyListeners.size === 0) {
+        this.stopAudioEnergyLoop(true);
+        return;
+      }
+      this.energyRafHandle = window.requestAnimationFrame(tick);
+      if (document.hidden || ts - this.lastEnergyEmitAt < 26) return;
+      this.lastEnergyEmitAt = ts;
+
+      if (!this.analyserNode) {
+        this.smoothedEnergy = ZERO_AUDIO_ENERGY;
+        this.energyListeners.forEach((cb) => cb(ZERO_AUDIO_ENERGY));
+        return;
+      }
+
+      this.analyserNode.getByteFrequencyData(this.freqBuffer);
+      this.analyserNode.getByteTimeDomainData(this.timeDomainBuffer);
+      const raw = computeAudioEnergyFromBuffers(this.freqBuffer, this.timeDomainBuffer);
+      const nextFrame = smoothAudioEnergyFrame(this.smoothedEnergy, raw);
+      this.smoothedEnergy = nextFrame;
+      this.energyListeners.forEach((cb) => cb(nextFrame));
+    };
+
+    this.energyRafHandle = window.requestAnimationFrame(tick);
+  }
+
+  private stopAudioEnergyLoop(notifyZero: boolean): void {
+    if (this.energyRafHandle !== null) {
+      window.cancelAnimationFrame(this.energyRafHandle);
+      this.energyRafHandle = null;
+    }
+    this.smoothedEnergy = ZERO_AUDIO_ENERGY;
+    if (notifyZero && this.energyListeners.size > 0) {
+      this.energyListeners.forEach((cb) => cb(ZERO_AUDIO_ENERGY));
+    }
   }
 
   public getVisualizerBars(barCount = 24): number[] {
@@ -547,8 +650,8 @@ export class AuroraAudioEngine {
       volumeGain.gain.value = this.state.isMuted ? 0 : this.state.volume;
 
       const analyser = createdCtx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.78;
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.74;
 
       let node: AudioNode = source;
       for (const eq of eqNodes) {
@@ -579,6 +682,7 @@ export class AuroraAudioEngine {
       this.volumeGainNode = volumeGain;
       this.analyserNode = analyser;
       this.freqBuffer = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      this.timeDomainBuffer = new Uint8Array(new ArrayBuffer(analyser.fftSize));
       this.audio.volume = 1;
       if (this.state.audioOutputDeviceId !== 'default') {
         void this.applyOutputSink(this.state.audioOutputDeviceId).then((ok) => {
@@ -668,8 +772,10 @@ export class AuroraAudioEngine {
   }
 
   private applyPlaybackSpeedAndPitch(): void {
-    const rate = Math.max(0.65, Math.min(1.5, this.state.playbackRate));
-    this.audio.playbackRate = rate;
+    const baseRate = Math.max(0.65, Math.min(1.5, this.state.playbackRate));
+    const nudge = Number.isFinite(this.listenSyncNudgeFactor) ? this.listenSyncNudgeFactor : 1.0;
+    const effectiveRate = Math.max(0.65, Math.min(1.5, baseRate * nudge));
+    this.audio.playbackRate = effectiveRate;
     const preserve = !this.state.pitchShiftWithSpeed;
     const el = this.audio as HTMLAudioElement & {
       preservesPitch?: boolean;
@@ -677,6 +783,13 @@ export class AuroraAudioEngine {
     };
     if ('preservesPitch' in el) el.preservesPitch = preserve;
     if ('webkitPreservesPitch' in el) el.webkitPreservesPitch = preserve;
+  }
+
+  private resetListenSyncNudge(): void {
+    if (this.listenSyncNudgeFactor !== 1.0) {
+      this.listenSyncNudgeFactor = 1.0;
+      this.applyPlaybackSpeedAndPitch();
+    }
   }
 
   private addAudioListener<K extends keyof HTMLMediaElementEventMap>(
@@ -775,6 +888,7 @@ export class AuroraAudioEngine {
       this.updateMediaSessionPositionState();
       this.startPlaybackClock();
       this.syncSpatial8DLFO();
+      this.syncAudioEnergyLoop();
       this.broadcastSyncIfHost();
     });
 
@@ -783,10 +897,14 @@ export class AuroraAudioEngine {
       this.cancelPendingCrossfade();
       this.seekResumePlaying = false;
       this.stopPlaybackClock();
+      if (!this.isApplyingRemoteSync) {
+        this.resetListenSyncNudge();
+      }
       this.emit({ isPlaying: false });
       this.setMediaSessionPlaybackState('paused');
       this.updateMediaSessionPositionState();
       this.syncSpatial8DLFO();
+      this.syncAudioEnergyLoop();
       this.broadcastSyncIfHost();
     });
 
@@ -860,6 +978,9 @@ export class AuroraAudioEngine {
     });
 
     this.unsubSyncState = api.sync.onStateChanged((listenRoom) => {
+      if (!listenRoom.isActive || listenRoom.isHost) {
+        this.resetListenSyncNudge();
+      }
       this.emit({ listenRoom });
     });
 
@@ -871,6 +992,8 @@ export class AuroraAudioEngine {
   public dispose(): void {
     this.cancelPendingCrossfade();
     this.stopPlaybackClock();
+    this.stopAudioEnergyLoop(false);
+    this.energyListeners.clear();
     if (this.cloudPushDebounceHandle !== null) {
       window.clearTimeout(this.cloudPushDebounceHandle);
       this.cloudPushDebounceHandle = null;
@@ -908,7 +1031,7 @@ export class AuroraAudioEngine {
         currentIndex: 1,
         currentTime: 74,
         duration: DEMO_TRACKS[1].durationSeconds,
-        streamBadge: 'AAC 131K • AD-FREE',
+        streamBadge: 'Aurora Music',
         lyrics: DEMO_LYRICS,
         likedTracks: DEMO_TRACKS.slice(0, 4),
         localPlaylists: DEMO_LOCAL_PLAYLISTS,
@@ -925,12 +1048,17 @@ export class AuroraAudioEngine {
 
     this.emit({ isLoadingHome: true });
     try {
-      const [session, offlineTracks, listenRoom] = await Promise.all([
+      const [session, offlineTracks, offlineStorageStats, listenRoom] = await Promise.all([
         api.auth.getSummary(),
         api.offline.list(),
+        api.offline.getStorageStats().catch(() => ({
+          usedBytes: 0,
+          trackCount: 0,
+          maxCacheMB: 250 as OfflineCacheLimitMB,
+        })),
         api.sync.getState(),
       ]);
-      this.emit({ session, offlineTracks, listenRoom });
+      this.emit({ session, offlineTracks, offlineStorageStats, listenRoom });
       await this.refreshHomeAndAccount();
     } catch {
       this.emit({ homeShelves: DEMO_HOME_SHELVES, isLoadingHome: false });
@@ -993,13 +1121,29 @@ export class AuroraAudioEngine {
     this.cloudPushDebounceHandle = window.setTimeout(() => {
       this.cloudPushDebounceHandle = null;
       void this.syncCloudAccountNow();
-    }, 10_000);
+    }, 4_000);
+  }
+
+  private getTombstonesRecord(): {
+    deletedPlaylistIds: string[];
+    removedPlaylistTracks: Record<string, string[]>;
+  } {
+    const removedObj: Record<string, string[]> = {};
+    for (const [plId, trackSet] of this.removedPlaylistTracks.entries()) {
+      if (trackSet.size > 0) {
+        removedObj[plId] = Array.from(trackSet);
+      }
+    }
+    return {
+      deletedPlaylistIds: Array.from(this.deletedPlaylistIds),
+      removedPlaylistTracks: removedObj,
+    };
   }
 
   /**
-   * 3-Device 1-Account Sync (`Aurora Sync Vault`):
+   * 3-Device 1-Account Sync (`AURORA_SYNC_V2:` RFC-1951 Raw Deflate):
    * Pulls private YouTube Music vault, conflict-free merges streak days, total minutes,
-   * top track play stats, and local playlists, then pushes the merged snapshot back.
+   * top track play stats, play history, playlists & tombstones, then pushes the merged V2 snapshot back.
    */
   public async syncCloudAccountNow(): Promise<void> {
     const api = window.auroraAPI;
@@ -1033,10 +1177,12 @@ export class AuroraAudioEngine {
         : [];
       let totalSeconds = this.streakCache.totalSeconds;
       let statsById = this.state.statsById;
+      let history = this.state.history;
       let localPlaylists = this.state.localPlaylists;
+      let tombstonesRecord = this.getTombstonesRecord();
 
       if (vault.rawBlob) {
-        const remote = decodeCloudSyncBlob(vault.rawBlob);
+        const remote = await decodeCloudSyncBlob(vault.rawBlob);
         if (remote) {
           const sanitizedRemote = applyPlaylistDeletionTombstones(remote, {
             deletedPlaylistIds: appliedDeletedIds,
@@ -1047,14 +1193,34 @@ export class AuroraAudioEngine {
               activeDayKeys,
               totalSeconds,
               statsById,
+              history,
               localPlaylists,
+              deletedPlaylistIds: tombstonesRecord.deletedPlaylistIds,
+              removedPlaylistTracks: tombstonesRecord.removedPlaylistTracks,
             },
-            sanitizedRemote
+            sanitizedRemote,
+            {
+              deletedPlaylistIds: appliedDeletedIds,
+              removedPlaylistTracks: appliedRemovedTracks,
+            }
           );
           activeDayKeys = merged.activeDayKeys;
           totalSeconds = merged.totalSeconds;
           statsById = merged.statsById;
+          history = merged.history;
           localPlaylists = merged.localPlaylists;
+          tombstonesRecord = {
+            deletedPlaylistIds: merged.deletedPlaylistIds,
+            removedPlaylistTracks: merged.removedPlaylistTracks,
+          };
+
+          // Sync merged tombstones into local engine state so remote deletions propagate cleanly
+          this.deletedPlaylistIds = new Set(merged.deletedPlaylistIds);
+          this.removedPlaylistTracks = new Map<string, Set<string>>();
+          for (const [plId, tids] of Object.entries(merged.removedPlaylistTracks)) {
+            if (tids.length > 0) this.removedPlaylistTracks.set(plId, new Set(tids));
+          }
+          this.persistPlaylistTombstones();
 
           const nextStreak = computeStreakFromDayKeys(activeDayKeys, todayKey());
           const latestKey = activeDayKeys[activeDayKeys.length - 1] || this.streakCache.lastDateKey;
@@ -1066,6 +1232,7 @@ export class AuroraAudioEngine {
           };
           saveJson(STORAGE_KEYS.streak, this.streakCache);
           saveJson(STORAGE_KEYS.stats, statsById);
+          saveJson(STORAGE_KEYS.history, history);
           saveJson(STORAGE_KEYS.playlists, localPlaylists);
 
           this.emit({
@@ -1073,6 +1240,7 @@ export class AuroraAudioEngine {
             listenedToday: activeDayKeys.includes(todayKey()),
             totalMinutesListened: Math.floor(totalSeconds / 60),
             statsById,
+            history,
             localPlaylists,
           });
         }
@@ -1082,22 +1250,13 @@ export class AuroraAudioEngine {
         activeDayKeys,
         totalSeconds,
         statsById,
+        history,
         localPlaylists,
+        deletedPlaylistIds: tombstonesRecord.deletedPlaylistIds,
+        removedPlaylistTracks: tombstonesRecord.removedPlaylistTracks,
       });
-      const encoded = encodeCloudSyncBlob(payload);
+      const encoded = await encodeCloudSyncBlob(payload);
       const pushRes = await api.cloud.pushVault(encoded, this.cloudSyncVaultPlaylistId);
-      if (pushRes.ok) {
-        for (const plId of appliedDeletedIds) {
-          this.deletedPlaylistIds.delete(plId);
-        }
-        for (const [plId, trackSet] of appliedRemovedTracks.entries()) {
-          const currentSet = this.removedPlaylistTracks.get(plId);
-          if (!currentSet) continue;
-          for (const tid of trackSet) currentSet.delete(tid);
-          if (currentSet.size === 0) this.removedPlaylistTracks.delete(plId);
-        }
-        this.persistPlaylistTombstones();
-      }
       if (pushRes.ok && pushRes.playlistId) {
         this.cloudSyncVaultPlaylistId = pushRes.playlistId;
       } else if (!pushRes.ok) {
@@ -1173,12 +1332,48 @@ export class AuroraAudioEngine {
     return this.state.repeatMode === 'all';
   }
 
+  public async resolvePlayableTrack(track: Track): Promise<Track | null> {
+    if (!(track.source === 'spotify' && track.id.startsWith('sp_'))) {
+      return track;
+    }
+    const api = window.auroraAPI;
+    if (!api?.spotify?.resolveTrack) {
+      return track;
+    }
+    try {
+      const matched = await api.spotify.resolveTrack(track);
+      return matched || null;
+    } catch {
+      return null;
+    }
+  }
+
   public async playTrack(
-    track: Track,
+    rawTrack: Track,
     contextQueue: Track[] = [],
     source: QueueSource = 'home'
   ): Promise<void> {
     this.cancelPendingCrossfade();
+    const reqGen = ++this.playRequestGeneration;
+    let track = rawTrack;
+    if (rawTrack.source === 'spotify' && rawTrack.id.startsWith('sp_')) {
+      this.emit({ isLoadingStream: true, playbackError: null });
+      const resolved = await this.resolvePlayableTrack(rawTrack);
+      if (reqGen !== this.playRequestGeneration) return;
+      if (!resolved) {
+        this.emit({
+          isLoadingStream: false,
+          playbackError: `Tidak dapat menemukan audio YouTube Music untuk "${rawTrack.title}".`,
+        });
+        return;
+      }
+      track = resolved;
+    }
+    if (reqGen !== this.playRequestGeneration) return;
+    const playableContext = contextQueue
+      .map((item) => (item.id === rawTrack.id ? track : item))
+      .filter((item) => !(item.source === 'spotify' && item.id.startsWith('sp_')));
+
     this.activeQueueSource = source;
     this.recentlyPlayedSessionIDs.add(track.id);
     if (this.recentlyPlayedSessionIDs.size > 60) {
@@ -1186,10 +1381,10 @@ export class AuroraAudioEngine {
       if (first) this.recentlyPlayedSessionIDs.delete(first);
     }
 
-    const deduped = this.mergeTracks([track], contextQueue);
+    const deduped = this.mergeTracks([track], playableContext);
     const fullList =
-      contextQueue.length > 0 && contextQueue.some((t) => t.id === track.id)
-        ? contextQueue
+      playableContext.length > 0 && playableContext.some((t) => t.id === track.id)
+        ? playableContext
         : deduped;
 
     let nextQueue = fullList;
@@ -1315,6 +1510,9 @@ export class AuroraAudioEngine {
     this.skippedSegmentKeys.clear();
     this.seekResumePlaying = false;
     this.pendingSeekSeconds = initialSeekSeconds;
+    if (this.pendingRemoteSyncTarget && this.pendingRemoteSyncTarget.trackId !== track.id) {
+      this.pendingRemoteSyncTarget = null;
+    }
     this.recordHistoryEntry(track);
     this.updateMediaSessionMetadata(track);
 
@@ -1323,7 +1521,7 @@ export class AuroraAudioEngine {
       this.emit({
         isLoadingStream: false,
         isPlaying: true,
-        streamBadge: 'PREVIEW • AD-FREE',
+        streamBadge: 'Aurora Music',
         lyrics: DEMO_LYRICS,
       });
       return;
@@ -1363,6 +1561,7 @@ export class AuroraAudioEngine {
       }
 
       this.ensureAudioGraph();
+      this.resetListenSyncNudge();
       this.audio.src = resolved.streamUrl;
       this.applyPlaybackSpeedAndPitch();
 
@@ -1387,13 +1586,32 @@ export class AuroraAudioEngine {
           ? resolved.durationSeconds
           : track.durationSeconds;
 
+      // Consume any remote sync update queued while this stream was resolving
+      let shouldStartPlayback = true;
+      if (this.pendingRemoteSyncTarget && this.pendingRemoteSyncTarget.trackId === track.id) {
+        const pendingSync = this.pendingRemoteSyncTarget;
+        this.pendingRemoteSyncTarget = null;
+        const elapsedSec = pendingSync.isPlaying
+          ? Math.max(0, (Date.now() - pendingSync.capturedAtMs) / 1000)
+          : 0;
+        const rawTarget = pendingSync.targetPosition + elapsedSec;
+        const clampedTarget =
+          nextDuration > 0 ? Math.max(0, Math.min(nextDuration - 0.2, rawTarget)) : Math.max(0, rawTarget);
+        this.pendingSeekSeconds = clampedTarget;
+        shouldStartPlayback = pendingSync.isPlaying;
+      }
+
       this.emit({
         isLoadingStream: false,
         streamBadge: resolved.badge,
         duration: nextDuration,
+        ...(this.pendingSeekSeconds !== null ? { currentTime: this.pendingSeekSeconds } : {}),
       });
 
-      await this.audio.play();
+      if (shouldStartPlayback) {
+        await this.audio.play();
+        if (gen !== this.playGeneration) return;
+      }
       this.broadcastSyncIfHost();
     } catch (err) {
       if (gen !== this.playGeneration) return;
@@ -1438,7 +1656,7 @@ export class AuroraAudioEngine {
     this.emit({ isLoadingLyrics: true, lyrics: null });
     try {
       const [rawLyrics, segments] = await Promise.all([
-        api.lyrics.fetch(track.title, track.artist, track.durationSeconds).catch(() => null),
+        api.lyrics.fetch(track.title, track.artist, track.durationSeconds, track.id).catch(() => null),
         api.lyrics.sponsorBlock(track.id).catch(() => []),
       ]);
       if (gen !== this.playGeneration) return;
@@ -1542,6 +1760,10 @@ export class AuroraAudioEngine {
 
     if (!window.auroraAPI) {
       if (forcePlay) this.emit({ isPlaying: true });
+      return;
+    }
+    if (this.state.isLoadingStream) {
+      this.pendingSeekSeconds = clamped;
       return;
     }
     if (!this.audio.src) {
@@ -1663,6 +1885,12 @@ export class AuroraAudioEngine {
   }
 
   public playNextInQueue(track: Track): void {
+    if (track.source === 'spotify' && track.id.startsWith('sp_')) {
+      void this.resolvePlayableTrack(track).then((resolved) => {
+        if (resolved) this.playNextInQueue(resolved);
+      });
+      return;
+    }
     const currentId = this.state.currentTrack?.id;
     if (track.id === currentId) return;
     const currentIdx = this.state.currentIndex;
@@ -1672,6 +1900,12 @@ export class AuroraAudioEngine {
   }
 
   public addToQueue(track: Track): void {
+    if (track.source === 'spotify' && track.id.startsWith('sp_')) {
+      void this.resolvePlayableTrack(track).then((resolved) => {
+        if (resolved) this.addToQueue(resolved);
+      });
+      return;
+    }
     if (this.state.queue.some((t) => t.id === track.id)) return;
     this.emit({ queue: [...this.state.queue, track] });
   }
@@ -1978,7 +2212,8 @@ export class AuroraAudioEngine {
     return this.state.likedTracks.some((t) => t.id === trackId);
   }
 
-  public async toggleLike(track: Track): Promise<void> {
+  public async toggleLike(rawTrack: Track): Promise<void> {
+    const track = (await this.resolvePlayableTrack(rawTrack)) ?? rawTrack;
     const alreadyLiked = this.isLiked(track.id);
     const nextLiked = alreadyLiked
       ? this.state.likedTracks.filter((t) => t.id !== track.id)
@@ -1986,18 +2221,20 @@ export class AuroraAudioEngine {
     saveJson(STORAGE_KEYS.liked, nextLiked);
     this.emit({ likedTracks: nextLiked });
 
-    if (window.auroraAPI && this.state.session.isSignedIn) {
+    if (window.auroraAPI && this.state.session.isSignedIn && !track.id.startsWith('sp_')) {
       void window.auroraAPI.yt.setLike(track.id, !alreadyLiked);
     }
   }
 
   public createLocalPlaylist(title: string, tracks: Track[] = []): LocalPlaylist {
+    const now = Date.now();
     const playlist: LocalPlaylist = {
-      id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `local_${now}_${Math.random().toString(36).slice(2, 6)}`,
       title: title.trim() || 'Playlist Aurora',
       tracks,
       isSyncedWithYTMusic: false,
-      createdAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     };
     const next = [playlist, ...this.state.localPlaylists];
     saveJson(STORAGE_KEYS.playlists, next);
@@ -2006,7 +2243,52 @@ export class AuroraAudioEngine {
     return playlist;
   }
 
+  public renameLocalPlaylist(playlistId: string, newTitle: string): void {
+    const cleanTitle = newTitle.trim();
+    if (!cleanTitle) return;
+    const now = Date.now();
+    const next = this.state.localPlaylists.map((pl) =>
+      pl.id === playlistId ? { ...pl, title: cleanTitle.slice(0, 80), updatedAt: now } : pl
+    );
+    saveJson(STORAGE_KEYS.playlists, next);
+    this.emit({ localPlaylists: next });
+    this.scheduleCloudSyncPush();
+  }
+
+  public reorderLocalPlaylistTracks(
+    playlistId: string,
+    fromIndex: number,
+    toIndex: number
+  ): void {
+    if (fromIndex === toIndex) return;
+    const now = Date.now();
+    const next = this.state.localPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= pl.tracks.length ||
+        toIndex >= pl.tracks.length
+      ) {
+        return pl;
+      }
+      const reordered = [...pl.tracks];
+      const [moved] = reordered.splice(fromIndex, 1);
+      reordered.splice(toIndex, 0, moved);
+      return { ...pl, tracks: reordered, updatedAt: now };
+    });
+    saveJson(STORAGE_KEYS.playlists, next);
+    this.emit({ localPlaylists: next });
+    this.scheduleCloudSyncPush();
+  }
+
   public addTrackToLocalPlaylist(playlistId: string, track: Track): void {
+    if (track.source === 'spotify' && track.id.startsWith('sp_')) {
+      void this.resolvePlayableTrack(track).then((resolved) => {
+        if (resolved) this.addTrackToLocalPlaylist(playlistId, resolved);
+      });
+      return;
+    }
     this.deletedPlaylistIds.delete(playlistId);
     const removedSet = this.removedPlaylistTracks.get(playlistId);
     if (removedSet) {
@@ -2015,10 +2297,11 @@ export class AuroraAudioEngine {
     }
     this.persistPlaylistTombstones();
 
+    const now = Date.now();
     const next = this.state.localPlaylists.map((pl) => {
       if (pl.id !== playlistId) return pl;
       if (pl.tracks.some((t) => t.id === track.id)) return pl;
-      return { ...pl, tracks: [...pl.tracks, track] };
+      return { ...pl, tracks: [...pl.tracks, track], updatedAt: now };
     });
     saveJson(STORAGE_KEYS.playlists, next);
     this.emit({ localPlaylists: next });
@@ -2032,9 +2315,10 @@ export class AuroraAudioEngine {
     this.removedPlaylistTracks.set(playlistId, nextSet);
     this.persistPlaylistTombstones();
 
+    const now = Date.now();
     const next = this.state.localPlaylists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) };
+      return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId), updatedAt: now };
     });
     saveJson(STORAGE_KEYS.playlists, next);
     this.emit({ localPlaylists: next });
@@ -2052,22 +2336,126 @@ export class AuroraAudioEngine {
     this.scheduleCloudSyncPush();
   }
 
-  public async downloadOffline(track: Track): Promise<void> {
+  private async refreshOfflineState(): Promise<void> {
     const api = window.auroraAPI;
-    if (!api) return;
-    if (this.state.downloadingIds.includes(track.id)) return;
+    if (!api?.offline) return;
+    try {
+      const [offlineTracks, offlineStorageStats] = await Promise.all([
+        api.offline.list(),
+        api.offline.getStorageStats(),
+      ]);
+      this.emit({ offlineTracks, offlineStorageStats });
+    } catch {
+      // ignore
+    }
+  }
+
+  public async downloadOffline(rawTrack: Track): Promise<boolean> {
+    const api = window.auroraAPI;
+    if (!api) return false;
+    const track = await this.resolvePlayableTrack(rawTrack);
+    if (!track) return false;
+    if (this.state.downloadingIds.includes(track.id)) return false;
     this.emit({ downloadingIds: [...this.state.downloadingIds, track.id] });
     try {
-      const rec = await api.offline.download(track, this.state.quality);
-      const nextOffline = [rec, ...this.state.offlineTracks.filter((r) => r.id !== track.id)];
+      await api.offline.download(track, this.state.quality);
+      await this.refreshOfflineState();
       this.emit({
-        offlineTracks: nextOffline,
         downloadingIds: this.state.downloadingIds.filter((id) => id !== track.id),
       });
+      return true;
     } catch {
       this.emit({
         downloadingIds: this.state.downloadingIds.filter((id) => id !== track.id),
       });
+      return false;
+    }
+  }
+
+  public async startBatchDownloadOffline(playlistId: string, tracks: Track[]): Promise<void> {
+    const api = window.auroraAPI;
+    if (!api || tracks.length === 0) return;
+
+    const offlineIdSet = new Set(this.state.offlineTracks.map((r) => r.id));
+    const inFlightSet = new Set(this.state.downloadingIds);
+    const pending = tracks.filter((t) => !offlineIdSet.has(t.id) && !inFlightSet.has(t.id));
+    if (pending.length === 0) return;
+
+    const gen = ++this.batchDownloadGeneration;
+    this.batchDownloadCancelled = false;
+    let completed = 0;
+    let failed = 0;
+    const total = pending.length;
+
+    this.emit({
+      batchDownload: { playlistId, completed: 0, total, failed: 0, active: true },
+    });
+
+    let cursor = 0;
+    const concurrency = 2;
+    const worker = async () => {
+      while (!this.batchDownloadCancelled && gen === this.batchDownloadGeneration) {
+        const idx = cursor++;
+        if (idx >= pending.length) break;
+        const candidate = pending[idx];
+        if (this.state.downloadingIds.includes(candidate.id)) {
+          // Already downloading from an earlier overlapping request; skip without counting as failure
+          completed += 1;
+        } else {
+          const ok = await this.downloadOffline(candidate);
+          if (gen !== this.batchDownloadGeneration) break;
+          if (ok) completed += 1;
+          else failed += 1;
+        }
+        if (gen !== this.batchDownloadGeneration) break;
+        this.emit({
+          batchDownload: {
+            playlistId,
+            completed,
+            total,
+            failed,
+            active: !this.batchDownloadCancelled && completed + failed < total,
+          },
+        });
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()));
+    if (gen === this.batchDownloadGeneration) {
+      this.emit({ batchDownload: null });
+    }
+  }
+
+  public cancelBatchDownloadOffline(): void {
+    this.batchDownloadCancelled = true;
+    this.batchDownloadGeneration += 1;
+    this.emit({ batchDownload: null });
+  }
+
+  public async setOfflineCacheLimit(limitMB: OfflineCacheLimitMB): Promise<void> {
+    const api = window.auroraAPI;
+    if (!api?.offline?.setCacheLimit) {
+      this.emit({
+        offlineStorageStats: {
+          ...this.state.offlineStorageStats,
+          maxCacheMB: limitMB,
+        },
+      });
+      return;
+    }
+    try {
+      const res = await api.offline.setCacheLimit(limitMB);
+      this.preloadedStreams.clear();
+      this.emit({
+        offlineTracks: res.records,
+        offlineStorageStats: {
+          usedBytes: res.usedBytes,
+          trackCount: res.trackCount,
+          maxCacheMB: res.maxCacheMB,
+        },
+      });
+    } catch {
+      // ignore
     }
   }
 
@@ -2076,9 +2464,7 @@ export class AuroraAudioEngine {
     if (!api) return;
     await api.offline.remove(trackId);
     this.preloadedStreams.delete(trackId);
-    this.emit({
-      offlineTracks: this.state.offlineTracks.filter((r) => r.id !== trackId),
-    });
+    await this.refreshOfflineState();
   }
 
   public async clearAllOffline(): Promise<void> {
@@ -2087,7 +2473,33 @@ export class AuroraAudioEngine {
       await api.offline.clearAll();
     }
     this.preloadedStreams.clear();
-    this.emit({ offlineTracks: [] });
+    this.emit({
+      offlineTracks: [],
+      offlineStorageStats: {
+        ...this.state.offlineStorageStats,
+        usedBytes: 0,
+        trackCount: 0,
+      },
+    });
+  }
+
+  public async hostInternetListenRoom(hostName?: string): Promise<void> {
+    const api = window.auroraAPI;
+    if (!api?.sync?.hostInternet) return;
+    const label = hostName || this.state.session.profile?.displayName || 'Aurora Windows';
+    const room = await api.sync.hostInternet(label);
+    this.emit({ listenRoom: room });
+    if (room.isActive) {
+      this.broadcastSyncIfHost();
+    }
+  }
+
+  public async joinInternetListenRoom(roomCodeOrUrl: string): Promise<void> {
+    const api = window.auroraAPI;
+    if (!api?.sync?.joinInternet) return;
+    this.resetListenSyncNudge();
+    const room = await api.sync.joinInternet(roomCodeOrUrl);
+    this.emit({ listenRoom: room });
   }
 
   public async hostListenRoom(): Promise<void> {
@@ -2101,11 +2513,14 @@ export class AuroraAudioEngine {
   public async joinListenRoom(hostAddress: string, roomCode: string): Promise<void> {
     const api = window.auroraAPI;
     if (!api) return;
+    this.resetListenSyncNudge();
     const room = await api.sync.join(hostAddress, roomCode);
     this.emit({ listenRoom: room });
   }
 
   public async leaveListenRoom(): Promise<void> {
+    this.pendingRemoteSyncTarget = null;
+    this.resetListenSyncNudge();
     const api = window.auroraAPI;
     if (!api) return;
     const room = await api.sync.leave();
@@ -2121,21 +2536,95 @@ export class AuroraAudioEngine {
 
   private async applyRemoteSync(payload: {
     track?: Track;
+    positionSeconds?: number;
     currentTime: number;
     isPlaying: boolean;
+    updatedAtMs?: number;
     updatedAt: number;
+    serverNowMs?: number;
+    clockOffsetMs?: number;
   }): Promise<void> {
     if (this.state.listenRoom.isHost) return;
     this.isApplyingRemoteSync = true;
     try {
+      const targetPosition = predictTargetPositionSeconds({
+        positionSeconds: payload.positionSeconds ?? payload.currentTime,
+        isPlaying: payload.isPlaying,
+        updatedAtMs: payload.updatedAtMs ?? payload.updatedAt,
+        nowMs: Date.now(),
+        clockOffsetMs: payload.clockOffsetMs ?? this.state.listenRoom.clockOffsetMs ?? 0,
+        durationSeconds:
+          Number.isFinite(this.audio.duration) && this.audio.duration > 0
+            ? this.audio.duration
+            : payload.track?.durationSeconds || this.state.duration,
+      });
+
       if (payload.track && payload.track.id !== this.state.currentTrack?.id) {
+        this.resetListenSyncNudge();
+        this.pendingRemoteSyncTarget = {
+          trackId: payload.track.id,
+          targetPosition,
+          isPlaying: payload.isPlaying,
+          capturedAtMs: Date.now(),
+        };
         await this.playTrack(payload.track, [payload.track], 'home');
+        return;
       }
-      if (Math.abs((this.audio.currentTime || 0) - payload.currentTime) > 1.8) {
-        this.commitSeek(payload.currentTime);
+
+      if (
+        this.state.isLoadingStream &&
+        this.state.currentTrack &&
+        (!payload.track || payload.track.id === this.state.currentTrack.id)
+      ) {
+        this.pendingRemoteSyncTarget = {
+          trackId: this.state.currentTrack.id,
+          targetPosition,
+          isPlaying: payload.isPlaying,
+          capturedAtMs: Date.now(),
+        };
+        return;
       }
-      if (payload.isPlaying && this.audio.paused) this.safePlayAudio();
-      if (!payload.isPlaying && !this.audio.paused) this.audio.pause();
+
+      if (!payload.isPlaying) {
+        this.resetListenSyncNudge();
+        if (!this.audio.paused) this.audio.pause();
+        if (Math.abs((this.audio.currentTime || 0) - targetPosition) > 0.45) {
+          this.commitSeek(targetPosition, false);
+        }
+        return;
+      }
+
+      if (this.audio.paused && this.state.currentTrack) {
+        this.ensureAudioGraph();
+        this.safePlayAudio();
+      }
+
+      const localPosition = this.audio.currentTime || 0;
+      const correction = computeSyncDriftCorrection(
+        targetPosition,
+        localPosition,
+        this.state.playbackRate
+      );
+
+      if (correction.action === 'seek') {
+        this.resetListenSyncNudge();
+        this.commitSeek(targetPosition, true);
+      } else if (correction.action === 'nudge') {
+        this.listenSyncNudgeFactor = correction.nudgeFactor;
+        this.applyPlaybackSpeedAndPitch();
+      } else {
+        this.resetListenSyncNudge();
+      }
+
+      const driftMs = Math.round(correction.driftSeconds * 1000);
+      if (this.state.listenRoom.driftMs !== driftMs) {
+        this.emit({
+          listenRoom: {
+            ...this.state.listenRoom,
+            driftMs,
+          },
+        });
+      }
     } catch {
       // ignore remote sync failure
     } finally {
@@ -2144,13 +2633,14 @@ export class AuroraAudioEngine {
   }
 
   private recordHistoryEntry(track: Track): void {
+    const now = Date.now();
     const entry: PlayHistoryEntry = {
-      id: `${track.id}_${Date.now()}`,
+      id: `${track.id}_${now}`,
       track,
-      playedAt: Date.now(),
+      playedAt: now,
       listenedSeconds: 0,
     };
-    const nextHistory = [entry, ...this.state.history.filter((h) => h.track.id !== track.id)].slice(0, 120);
+    const nextHistory = [entry, ...this.state.history.filter((h) => h.track.id !== track.id)].slice(0, 150);
     saveJson(STORAGE_KEYS.history, nextHistory);
 
     const prevStat = this.state.statsById[track.id];
@@ -2160,7 +2650,7 @@ export class AuroraAudioEngine {
         track,
         playCount: (prevStat?.playCount ?? 0) + 1,
         totalSeconds: prevStat?.totalSeconds ?? 0,
-        lastPlayedAt: Date.now(),
+        lastPlayedAt: now,
       },
     };
     saveJson(STORAGE_KEYS.stats, nextStats);
@@ -2171,9 +2661,8 @@ export class AuroraAudioEngine {
   private accumulateListening(track: Track, deltaSec: number): void {
     const today = todayKey();
     const prevDays = Array.isArray(this.streakCache.activeDayKeys) ? this.streakCache.activeDayKeys : [];
-    const activeDayKeys = prevDays.includes(today) ? prevDays : [...prevDays, today].slice(-180);
-    const computedDays = computeStreakFromDayKeys(activeDayKeys, today);
-    const days = Math.max(computedDays, this.streakCache.lastDateKey === yesterdayKey() ? this.streakCache.days + 1 : 1);
+    const activeDayKeys = prevDays.includes(today) ? prevDays : [...prevDays, today].slice(-365);
+    const days = computeStreakFromDayKeys(activeDayKeys, today);
 
     this.streakCache = {
       days,
@@ -2190,11 +2679,19 @@ export class AuroraAudioEngine {
         }
       : this.state.statsById;
 
+    // Update listenedSeconds on the active top history entry for cross-OS V2 history accuracy
+    const topHist = this.state.history[0];
+    const nextHistory =
+      topHist && topHist.track.id === track.id
+        ? [{ ...topHist, listenedSeconds: topHist.listenedSeconds + deltaSec }, ...this.state.history.slice(1)]
+        : this.state.history;
+
     const now = Date.now();
     if (now - this.lastStatsPersistAt >= 5000) {
       this.lastStatsPersistAt = now;
       saveJson(STORAGE_KEYS.streak, this.streakCache);
       saveJson(STORAGE_KEYS.stats, nextStats);
+      saveJson(STORAGE_KEYS.history, nextHistory);
     }
 
     const totalMinutes = Math.floor(this.streakCache.totalSeconds / 60);
@@ -2208,10 +2705,11 @@ export class AuroraAudioEngine {
         listenedToday: true,
         totalMinutesListened: totalMinutes,
         statsById: nextStats,
+        history: nextHistory,
       });
       this.scheduleCloudSyncPush();
     } else if (prev) {
-      this.state = { ...this.state, statsById: nextStats };
+      this.state = { ...this.state, statsById: nextStats, history: nextHistory };
     }
   }
 

@@ -1,9 +1,12 @@
 import type {
+  AppUpdateInfo,
   AudioQuality,
   CollectionDetail,
   HomeShelf,
   ListenRoomState,
   MusicCollectionItem,
+  OfflineCacheLimitMB,
+  OfflineStorageStats,
   OfflineTrackRecord,
   PosterAspectId,
   ResolvedStreamInfo,
@@ -47,6 +50,12 @@ export interface AuroraBridgeAPI {
       encodedBlob: string,
       knownPlaylistId?: string
     ) => Promise<{ ok: boolean; playlistId?: string }>;
+    deflateRaw: (utf8Text: string) => Promise<string>;
+    inflateRaw: (b64Text: string) => Promise<string>;
+  };
+  app: {
+    checkUpdate: (force?: boolean) => Promise<AppUpdateInfo>;
+    openExternalRelease: (url: string) => Promise<boolean>;
   };
   yt: {
     getHome: () => Promise<HomeShelf[]>;
@@ -66,16 +75,27 @@ export interface AuroraBridgeAPI {
     clearCache: () => Promise<boolean>;
   };
   lyrics: {
-    fetch: (title: string, artist: string, duration: number) => Promise<RawLyricsPayload | null>;
+    fetch: (
+      title: string,
+      artist: string,
+      duration: number,
+      videoId?: string
+    ) => Promise<RawLyricsPayload | null>;
     translate: (lines: string[], lang: 'id' | 'en') => Promise<string[]>;
     sponsorBlock: (videoId: string) => Promise<SponsorBlockSegment[]>;
   };
   spotify: {
     preview: (url: string) => Promise<SpotifyPreviewResult>;
     match: (seeds: Array<{ title: string; artist: string }>) => Promise<Track[]>;
+    search: (query: string) => Promise<Track[]>;
+    resolveTrack: (track: Track) => Promise<Track | null>;
   };
   offline: {
     list: () => Promise<OfflineTrackRecord[]>;
+    getStorageStats: () => Promise<OfflineStorageStats>;
+    setCacheLimit: (
+      limitMB: OfflineCacheLimitMB
+    ) => Promise<OfflineStorageStats & { prunedCount: number; records: OfflineTrackRecord[] }>;
     download: (track: Track, quality: AudioQuality) => Promise<OfflineTrackRecord>;
     remove: (trackId: string) => Promise<OfflineTrackRecord[]>;
     clearAll: () => Promise<OfflineTrackRecord[]>;
@@ -84,12 +104,25 @@ export interface AuroraBridgeAPI {
     getState: () => Promise<ListenRoomState>;
     host: () => Promise<ListenRoomState>;
     join: (hostAddress: string, roomCode: string) => Promise<ListenRoomState>;
+    hostInternet: (hostName?: string) => Promise<ListenRoomState>;
+    joinInternet: (roomCodeOrUrl: string) => Promise<ListenRoomState>;
     leave: () => Promise<ListenRoomState>;
     broadcast: (track: Track | null, currentTime: number, isPlaying: boolean) => Promise<void>;
     onStateChanged: (cb: (state: ListenRoomState) => void) => () => void;
     onRemoteSync: (
-      cb: (payload: { track?: Track; currentTime: number; isPlaying: boolean; updatedAt: number }) => void
+      cb: (payload: {
+        track?: Track;
+        positionSeconds?: number;
+        currentTime: number;
+        isPlaying: boolean;
+        updatedAtMs?: number;
+        updatedAt: number;
+        serverNowMs?: number;
+        clockOffsetMs?: number;
+      }) => void
     ) => () => void;
+    onDeepLink: (cb: (payload: { action: 'listen'; roomCode: string }) => void) => () => void;
+    consumePendingDeepLink: () => Promise<{ action: 'listen'; roomCode: string } | null>;
   };
   poster: {
     savePNG: (
@@ -111,6 +144,21 @@ export interface AuroraBridgeAPI {
       trackTitle: string;
       clipStartSeconds?: number;
     }) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
+    exportLivePhotoBundle: (params: {
+      frames: string[];
+      keyFrameDataUrl?: string;
+      fps?: number;
+      trackId?: string;
+      trackTitle: string;
+      clipStartSeconds?: number;
+    }) => Promise<{
+      saved: boolean;
+      filePath?: string;
+      jpgPath?: string;
+      movPath?: string;
+      contentId?: string;
+      error?: string;
+    }>;
   };
   onMediaKey: (cb: (action: string) => void) => () => void;
 }

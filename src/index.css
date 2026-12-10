@@ -125,6 +125,204 @@ h3,
 .aurora-eq-2 { animation: aurora-eq-bar-2 0.54s ease-in-out infinite; }
 .aurora-eq-3 { animation: aurora-eq-bar-3 0.76s ease-in-out infinite; }
 
+/* Buttery 60/120fps GPU-composited iOS Apple Music marquee ticker */
+@keyframes aurora-marquee-ios {
+  0%,
+  16% {
+    transform: translate3d(0, 0, 0);
+  }
+  92%,
+  100% {
+    transform: translate3d(calc(var(--marquee-shift, 0) * -1px), 0, 0);
+  }
+}
+
+.aurora-marquee-track {
+  animation-name: aurora-marquee-ios;
+  animation-duration: var(--marquee-duration, 10s);
+  animation-timing-function: cubic-bezier(0.38, 0.04, 0.28, 1);
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+/* TikTok-style multi-layer animated streak flame */
+@keyframes aurora-flame-outer {
+  0%,
+  100% {
+    transform: scale(1, 1) skewX(0deg) rotate(0deg);
+  }
+  25% {
+    transform: scale(0.96, 1.06) skewX(-2.6deg) rotate(-1.5deg);
+  }
+  52% {
+    transform: scale(1.04, 0.96) skewX(2.4deg) rotate(1.6deg);
+  }
+  78% {
+    transform: scale(0.98, 1.04) skewX(-1.4deg) rotate(-0.8deg);
+  }
+}
+
+@keyframes aurora-flame-mid {
+  0%,
+  100% {
+    transform: scale(1, 1) skewX(0deg);
+  }
+  30% {
+    transform: scale(1.05, 0.94) skewX(3deg);
+  }
+  65% {
+    transform: scale(0.95, 1.08) skewX(-2.8deg);
+  }
+}
+
+@keyframes aurora-flame-core {
+  0%,
+  100% {
+    transform: scale(1, 1);
+    opacity: 0.94;
+  }
+  45% {
+    transform: scale(0.92, 1.1);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(1.06, 0.95);
+    opacity: 0.9;
+  }
+}
+
+@keyframes aurora-ember-rise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.7);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  75% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(var(--ember-dx, 3px), -14px, 0) scale(0.25);
+    opacity: 0;
+  }
+}
+
+.aurora-flame-outer {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+  animation: aurora-flame-outer 1.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-flame-mid {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+  animation: aurora-flame-mid 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-flame-core {
+  transform-box: fill-box;
+  transform-origin: 50% 92%;
+  animation: aurora-flame-core 0.92s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.aurora-ember {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aurora-ember-rise var(--ember-dur, 1.8s) ease-out infinite;
+  animation-delay: var(--ember-delay, 0s);
+  will-change: transform, opacity;
+}
+
+/* Telegram-style animated time-of-day greeting emojis */
+@keyframes aurora-sun-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aurora-sun-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes aurora-cloud-drift {
+  0%,
+  100% {
+    transform: translate3d(-1.6px, 0, 0);
+  }
+  50% {
+    transform: translate3d(2px, -0.8px, 0);
+  }
+}
+
+@keyframes aurora-moon-sway {
+  0%,
+  100% {
+    transform: rotate(-5.5deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(6deg) translate3d(0, -1px, 0);
+  }
+}
+
+@keyframes aurora-star-twinkle {
+  0%,
+  100% {
+    transform: scale(0.78);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+}
+
+.aurora-sun-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aurora-sun-spin 18s linear infinite;
+  will-change: transform;
+}
+
+.aurora-sun-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aurora-sun-breathe 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-cloud-drift {
+  animation: aurora-cloud-drift 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-moon-sway {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aurora-moon-sway 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-star-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aurora-star-twinkle var(--star-dur, 2.2s) ease-in-out infinite;
+  animation-delay: var(--star-delay, 0s);
+  will-change: transform, opacity;
+}
+
 /* Custom minimal dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -176,7 +374,17 @@ input[type='range'].aurora-slider::-webkit-slider-thumb {
   .aurora-ambient-living,
   .aurora-eq-1,
   .aurora-eq-2,
-  .aurora-eq-3 {
+  .aurora-eq-3,
+  .aurora-marquee-track,
+  .aurora-flame-outer,
+  .aurora-flame-mid,
+  .aurora-flame-core,
+  .aurora-ember,
+  .aurora-sun-rays,
+  .aurora-sun-core,
+  .aurora-cloud-drift,
+  .aurora-moon-sway,
+  .aurora-star-twinkle {
     animation: none !important;
     transition: none !important;
   }

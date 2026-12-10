@@ -21,7 +21,8 @@ export interface DepthPosterRenderOptions {
   glintIntensity: number; // 0 .. 1.0
   subjectDepthShadow: number; // 0 .. 1.0
   subjectPopOut: boolean;
-  showWatermark: boolean;
+  /** @deprecated Watermark is always rendered permanently in Aurora v1.5.0 */
+  showWatermark?: boolean;
   /** 0..1 continuous cyclic phase for Live Photo 3D floating panels */
   animPhase: number;
   /** Explicit Live Photo active flag (when false/omitted and animPhase==0, cards rest neutrally) */
@@ -36,19 +37,67 @@ export interface DepthPosterRenderOptions {
 }
 
 const CARD_W = 420;
-const CARD_H = 664;
+const CARD_H = 624;
 const CARD_CORNER_R = 44;
 const SHADOW_PAD = 76;
-const SPOTIFY_EMERALD = '#1ED760';
 
 const THEME_TINTS: Record<PosterThemeId, { r: number; g: number; b: number }> = {
-  auto: { r: 158, g: 168, b: 184 },
-  mocha: { r: 173, g: 143, b: 133 },
-  obsidian: { r: 51, g: 56, b: 71 },
-  midnight: { r: 87, g: 112, b: 168 },
-  forest: { r: 82, g: 133, b: 117 },
-  rose: { r: 168, g: 97, b: 122 },
+  auto: { r: 196, g: 204, b: 218 },
+  mocha: { r: 186, g: 158, b: 146 },
+  obsidian: { r: 64, g: 70, b: 86 },
+  midnight: { r: 102, g: 128, b: 186 },
+  forest: { r: 96, g: 148, b: 132 },
+  rose: { r: 186, g: 118, b: 142 },
 };
+
+export interface LivingParallaxMotion {
+  bgScale: number;
+  bgTx: number;
+  bgTy: number;
+  fgScale: number;
+  fgTx: number;
+  fgTy: number;
+  fgRotDeg: number;
+}
+
+/**
+ * Computes subtle cyclic living parallax for Live Photo 3D v2:
+ * - Foreground cutout: depth breathing (amplitude ±0.010), tx ±4px, ty ±5px, rot ±0.35deg
+ * - Background image: gentle counter-parallax (scale 1.024, opposite tx/ty ±3px)
+ */
+export function computeLivingParallaxMotion(
+  animPhase: number,
+  isLive: boolean,
+  W: number,
+  H: number
+): LivingParallaxMotion {
+  if (!isLive) {
+    return {
+      bgScale: 1,
+      bgTx: 0,
+      bgTy: 0,
+      fgScale: 1,
+      fgTx: 0,
+      fgTy: 0,
+      fgRotDeg: 0,
+    };
+  }
+  const theta = clamp(animPhase, 0, 1) * Math.PI * 2;
+  const sx = W / 1080;
+  const sy = H / 1920;
+  const sinShift = Math.sin(theta + 0.35);
+  const cosMain = Math.cos(theta);
+  return {
+    bgScale: 1.024,
+    bgTx: -sinShift * 3 * sx,
+    bgTy: -cosMain * 3 * sy,
+    // Base 1.018 overscan keeps subject edges sealed while breathing cleanly ±0.010
+    fgScale: 1.018 + 0.01 * Math.sin(theta),
+    fgTx: sinShift * 4 * sx,
+    fgTy: cosMain * 5 * sy,
+    fgRotDeg: Math.sin(theta + 0.6) * 0.35,
+  };
+}
 
 // ============================================================================
 // PERFORMANCE CACHES (ZERO PER-FRAME GPU READBACKS / BLURS / CANVAS ALLOCS)
@@ -66,6 +115,63 @@ interface CachedBackdropEntry {
 }
 
 let cachedBackdrop: CachedBackdropEntry | null = null;
+
+interface CachedSubjectShadowEntry {
+  cutoutImg: HTMLImageElement;
+  W: number;
+  H: number;
+  canvas: HTMLCanvasElement;
+}
+
+let cachedSubjectShadow: CachedSubjectShadowEntry | null = null;
+
+/**
+ * Pre-baked soft feathered dark silhouette of the foreground AI cutout (~22px blur at 1080w).
+ * Projected between the 3D music cards and foreground cutout so the subject casts a real
+ * drop/contact shadow onto the cards behind it with ZERO per-frame blur overhead.
+ */
+function getOrBuildSubjectShadowCanvas(
+  cutoutImg: HTMLImageElement,
+  W: number,
+  H: number
+): HTMLCanvasElement {
+  if (
+    cachedSubjectShadow &&
+    cachedSubjectShadow.cutoutImg === cutoutImg &&
+    cachedSubjectShadow.W === W &&
+    cachedSubjectShadow.H === H
+  ) {
+    return cachedSubjectShadow.canvas;
+  }
+
+  // Build crisp pure-black silhouette matching drawCoverImage(cutoutImg, 0, 0, W, H)
+  const sil = document.createElement('canvas');
+  sil.width = W;
+  sil.height = H;
+  const sctx = sil.getContext('2d');
+  if (sctx) {
+    drawCoverImage(sctx, cutoutImg, 0, 0, W, H);
+    sctx.globalCompositeOperation = 'source-in';
+    sctx.fillStyle = '#000000';
+    sctx.fillRect(0, 0, W, H);
+  }
+
+  // Apply soft ~22px Gaussian feather onto cached shadow canvas once
+  const out = document.createElement('canvas');
+  out.width = W;
+  out.height = H;
+  const octx = out.getContext('2d');
+  if (octx) {
+    const blurPx = Math.max(12, Math.round(22 * (W / 1080)));
+    octx.save();
+    octx.filter = `blur(${blurPx}px)`;
+    octx.drawImage(sil, 0, 0);
+    octx.restore();
+  }
+
+  cachedSubjectShadow = { cutoutImg, W, H, canvas: out };
+  return out;
+}
 
 interface CachedFlatCardEntry {
   canvas: HTMLCanvasElement;
@@ -145,6 +251,7 @@ function getWarpScratchCanvas(W: number, H: number): HTMLCanvasElement {
 
 export function clearDepthPosterCaches(): void {
   cachedBackdrop = null;
+  cachedSubjectShadow = null;
   flatCardCache.clear();
 }
 
@@ -287,7 +394,7 @@ export function buildDefaultDepthPlacements(
       tiltY: slot.tiltY,
       rotateZ: slot.rotateZ,
       progressRatio: 0.28 + ((idx * 17) % 45) / 100,
-      liked: idx % 2 === 1,
+      liked: false,
     };
   });
 }
@@ -355,13 +462,14 @@ function sampleDominantRGB(img?: HTMLImageElement | null): { r: number; g: numbe
         count++;
       }
     }
-    const avgR = count > 0 ? r / count / 255 : 0.62;
-    const avgG = count > 0 ? g / count / 255 : 0.66;
-    const avgB = count > 0 ? b / count / 255 : 0.72;
+    const avgR = count > 0 ? r / count / 255 : 0.72;
+    const avgG = count > 0 ? g / count / 255 : 0.74;
+    const avgB = count > 0 ? b / count / 255 : 0.78;
+    // Soft airy album-warmth lift so glass panels stay luminous and never muddy
     const result = {
-      r: Math.round(clamp(avgR * 0.62 + 0.28, 0.3, 0.84) * 255),
-      g: Math.round(clamp(avgG * 0.62 + 0.28, 0.3, 0.84) * 255),
-      b: Math.round(clamp(avgB * 0.62 + 0.3, 0.32, 0.86) * 255),
+      r: Math.round(clamp(avgR * 0.48 + 0.44, 0.46, 0.92) * 255),
+      g: Math.round(clamp(avgG * 0.48 + 0.43, 0.45, 0.91) * 255),
+      b: Math.round(clamp(avgB * 0.48 + 0.45, 0.47, 0.93) * 255),
     };
     dominantColorCache.set(img, result);
     return result;
@@ -532,9 +640,9 @@ function getOrBuildStaticBackdrop(
     frostedBackdrop.width = W;
     frostedBackdrop.height = H;
     const fctx = frostedBackdrop.getContext('2d')!;
-    const blurPx = Math.max(14, Math.round((24 + liquidIntensity * 16) * (W / 1080)));
+    const blurPx = Math.max(16, Math.round((26 + liquidIntensity * 16) * (W / 1080)));
     fctx.save();
-    fctx.filter = `blur(${blurPx}px) saturate(1.18) brightness(1.06)`;
+    fctx.filter = `blur(${blurPx}px) saturate(1.24) brightness(1.08)`;
     // Slight bleed overscan prevents dark edge falloff from CSS blur filter
     fctx.drawImage(baseCanvas, -blurPx, -blurPx, W + blurPx * 2, H + blurPx * 2);
     fctx.restore();
@@ -595,89 +703,54 @@ function getOrBuildFlatLiquidCard(
   return canvas;
 }
 
-function drawSpotifyLikedBadge(
+function drawMinimalistOutlineHeart(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  r: number,
+  size: number,
   liked: boolean
 ) {
   ctx.save();
-  if (liked) {
-    ctx.fillStyle = SPOTIFY_EMERALD;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
+  ctx.translate(cx, cy);
+  const s = size / 24;
+  ctx.beginPath();
+  ctx.moveTo(0, 7.5 * s);
+  ctx.bezierCurveTo(-11.8 * s, -0.8 * s, -12.8 * s, -9.8 * s, -5.8 * s, -9.8 * s);
+  ctx.bezierCurveTo(-2.1 * s, -9.8 * s, 0, -6.5 * s, 0, -5.0 * s);
+  ctx.bezierCurveTo(0, -6.5 * s, 2.1 * s, -9.8 * s, 5.8 * s, -9.8 * s);
+  ctx.bezierCurveTo(12.8 * s, -9.8 * s, 11.8 * s, -0.8 * s, 0, 7.5 * s);
+  ctx.closePath();
 
-    ctx.strokeStyle = 'rgb(12, 14, 18)';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.42, cy + r * 0.02);
-    ctx.lineTo(cx - r * 0.08, cy + r * 0.36);
-    ctx.lineTo(cx + r * 0.46, cy - r * 0.3);
-    ctx.stroke();
-  } else {
-    ctx.strokeStyle = 'rgba(255,255,255,0.86)';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.42, cy);
-    ctx.lineTo(cx + r * 0.42, cy);
-    ctx.moveTo(cx, cy - r * 0.42);
-    ctx.lineTo(cx, cy + r * 0.42);
-    ctx.stroke();
+  if (liked) {
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fill();
   }
+  ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+  ctx.lineWidth = 2.3 * s;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   ctx.restore();
 }
 
-function drawSpotifySkip(
+function drawDoubleChevronTransport(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  h: number,
+  size: number,
   forward: boolean
 ) {
+  ctx.save();
   const dir = forward ? 1 : -1;
-  ctx.fillStyle = '#ffffff';
-  const barX = cx + dir * h * 0.62;
-  drawRoundedRect(ctx, barX - 2.3, cy - h * 0.84, 4.6, h * 1.68, 2);
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(barX - dir * 2.5, cy);
-  ctx.lineTo(cx - dir * h * 0.72, cy - h * 0.84);
-  ctx.lineTo(cx - dir * h * 0.72, cy + h * 0.84);
-  ctx.closePath();
-  ctx.fill();
-}
-
-function drawShuffleGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) {
-  ctx.save();
-  ctx.strokeStyle = SPOTIFY_EMERALD;
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - s, cy + s * 0.52);
-  ctx.bezierCurveTo(cx - s * 0.2, cy + s * 0.52, cx + s * 0.2, cy - s * 0.52, cx + s, cy - s * 0.52);
-  ctx.moveTo(cx - s, cy - s * 0.52);
-  ctx.bezierCurveTo(cx - s * 0.2, cy - s * 0.52, cx + s * 0.2, cy + s * 0.52, cx + s, cy + s * 0.52);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawRepeatGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) {
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-  ctx.lineWidth = 2.3;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  drawRoundedRect(ctx, cx - s, cy - s * 0.56, s * 2, s * 1.12, s * 0.42);
-  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  const offsets = forward ? [-size * 0.56, size * 0.14] : [size * 0.56, -size * 0.14];
+  for (const ox of offsets) {
+    ctx.beginPath();
+    ctx.moveTo(cx + ox + dir * size * 0.72, cy);
+    ctx.lineTo(cx + ox - dir * size * 0.12, cy - size * 0.58);
+    ctx.lineTo(cx + ox - dir * size * 0.12, cy + size * 0.58);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -697,10 +770,11 @@ function renderFlatLiquidCardOffscreen(
   const pad = 28;
   const glass = clamp(liquidIntensity, 0, 1);
   const rgb = cardTheme === 'auto' ? sampleDominantRGB(artImg) : THEME_TINTS[cardTheme];
-  const topAlpha = clamp(0.26 + (1 - glass) * 0.42, 0.22, 0.86);
-  const botAlpha = clamp(0.4 + (1 - glass) * 0.36, 0.32, 0.91);
+  // Airy translucent frosted glass inheriting underlying photo color + subtle album warmth (no muddy dark slab!)
+  const topAlpha = clamp(0.14 + (1 - glass) * 0.28, 0.12, 0.54);
+  const botAlpha = clamp(0.24 + (1 - glass) * 0.28, 0.18, 0.62);
 
-  // 1. Translucent frosted pastel cover-mist body (real blurred sky refracts cleanly behind!)
+  // 1. Translucent frosted glass body (underlying blurred photo color shines naturally through!)
   ctx.save();
   drawRoundedRect(ctx, 2, 2, CARD_W - 4, CARD_H - 4, CARD_CORNER_R);
   ctx.clip();
@@ -709,73 +783,69 @@ function renderFlatLiquidCardOffscreen(
   bodyGrad.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${topAlpha.toFixed(3)})`);
   bodyGrad.addColorStop(
     1,
-    `rgba(${Math.round(rgb.r * 0.62)}, ${Math.round(rgb.g * 0.62)}, ${Math.round(rgb.b * 0.66)}, ${botAlpha.toFixed(3)})`
+    `rgba(${Math.round(rgb.r * 0.74)}, ${Math.round(rgb.g * 0.74)}, ${Math.round(rgb.b * 0.78)}, ${botAlpha.toFixed(3)})`
   );
   ctx.fillStyle = bodyGrad;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-  // Lower contrast scrim so white Spotify controls pop over bright daylight skies
-  const scrim = ctx.createLinearGradient(0, CARD_H * 0.56, 0, CARD_H);
-  scrim.addColorStop(0, 'rgba(0,0,0,0)');
-  scrim.addColorStop(1, 'rgba(0,0,0,0.28)');
-  ctx.fillStyle = scrim;
+  // Airy luminous frosted milk veil (clean Apple/Auvalys glass tint)
+  const frostVeil = ctx.createLinearGradient(0, 0, 0, CARD_H);
+  frostVeil.addColorStop(0, `rgba(255,255,255,${(0.16 * glass).toFixed(3)})`);
+  frostVeil.addColorStop(0.55, `rgba(255,255,255,${(0.05 * glass).toFixed(3)})`);
+  frostVeil.addColorStop(1, 'rgba(12,14,20,0.18)');
+  ctx.fillStyle = frostVeil;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
 
   // Crystalline Apple Liquid Glass specular refraction sheen sweep
   const sheen = ctx.createLinearGradient(0, 0, CARD_W, CARD_H);
-  sheen.addColorStop(0, `rgba(255,255,255,${(0.42 * glass).toFixed(3)})`);
-  sheen.addColorStop(0.28, `rgba(255,255,255,${(0.14 * glass).toFixed(3)})`);
-  sheen.addColorStop(0.66, 'rgba(255,255,255,0)');
-  sheen.addColorStop(1, `rgba(255,255,255,${(0.16 * glass).toFixed(3)})`);
+  sheen.addColorStop(0, `rgba(255,255,255,${(0.38 * glass).toFixed(3)})`);
+  sheen.addColorStop(0.26, `rgba(255,255,255,${(0.11 * glass).toFixed(3)})`);
+  sheen.addColorStop(0.64, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, `rgba(255,255,255,${(0.14 * glass).toFixed(3)})`);
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
   ctx.restore();
 
-  // 2. Thick Apple Liquid Glass Dual-Rim Specular Bevel
+  // 2. Refined Apple Liquid Glass Dual-Rim Specular Bevel
   ctx.save();
   drawRoundedRect(ctx, 5.5, 5.5, CARD_W - 11, CARD_H - 11, CARD_CORNER_R - 3);
-  ctx.strokeStyle = `rgba(255,255,255,${(0.18 * glass).toFixed(3)})`;
-  ctx.lineWidth = 4.0;
+  ctx.strokeStyle = `rgba(255,255,255,${(0.16 * glass).toFixed(3)})`;
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
   drawRoundedRect(ctx, 2, 2, CARD_W - 4, CARD_H - 4, CARD_CORNER_R);
-  ctx.strokeStyle = `rgba(255,255,255,${clamp(0.64 + 0.26 * glass, 0.55, 0.93).toFixed(3)})`;
-  ctx.lineWidth = 2.8;
+  ctx.strokeStyle = `rgba(255,255,255,${clamp(0.58 + 0.28 * glass, 0.5, 0.88).toFixed(3)})`;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
   ctx.restore();
 
-  // 3. Header: [Real Glossy Aurora Icon + "Aurora"] ... [LOSSLESS frosted pill]
-  const topBarY = 33;
+  // 3. Minimalist Auvalys/Aurora Header: [Mini Aurora Logo + "Aurora"] ... [clean "..." dots]
+  const topBarY = 34;
   if (cardIconImg) {
-    ctx.drawImage(cardIconImg, pad, topBarY - 13, 26, 26);
+    ctx.drawImage(cardIconImg, pad, topBarY - 12, 24, 24);
   } else {
-    drawAuroraTransparentIcon(ctx, pad + 13, topBarY, 22, 0.94, true);
+    drawAuroraTransparentIcon(ctx, pad + 12, topBarY, 20, 0.94, true);
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
   ctx.font = '700 17px "Plus Jakarta Sans", -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Aurora', pad + 32, topBarY + 6);
+  ctx.fillText('Aurora', pad + 30, topBarY + 6);
 
-  // LOSSLESS frosted capsule pill
-  const pillW = 88;
-  const pillH = 22;
-  const pillX = CARD_W - pad - pillW;
-  const pillY = topBarY - 11;
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 11);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.font = '700 10.5px "Inter", -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('LOSSLESS', pillX + pillW / 2, pillY + 14.8);
+  // Clean minimalist "..." ellipsis menu glyph
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(CARD_W - pad - 20 + i * 8, topBarY, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 4. Crisp Rounded-Square Album Cover (364 × 364) with Hairline Glass Specular Ring
   const artSide = CARD_W - pad * 2;
   const artX = pad;
   const artY = 58;
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.fillStyle = 'rgba(0,0,0,0.26)';
   drawRoundedRect(ctx, artX, artY + 8, artSide, artSide + 2, 24);
   ctx.fill();
 
@@ -796,26 +866,26 @@ function renderFlatLiquidCardOffscreen(
   ctx.stroke();
   ctx.restore();
 
-  // 5. Spotify Track Header Row: Bold Title + Artist + Emerald Checkmark Pill
-  const metaTop = artY + artSide + 18;
+  // 5. Minimalist Track Header Row: Bold Title + Artist + Clean Outline Heart
+  const metaTop = artY + artSide + 20;
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 25px "Plus Jakarta Sans", -apple-system, sans-serif';
+  ctx.font = '700 24.5px "Plus Jakarta Sans", -apple-system, sans-serif';
   const rawTitle = card.track.title;
   const displayTitle = rawTitle.length > 20 ? `${rawTitle.slice(0, 19)}…` : rawTitle;
-  ctx.fillText(displayTitle, pad, metaTop + 23, artSide - 46);
+  ctx.fillText(displayTitle, pad, metaTop + 23, artSide - 44);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.80)';
-  ctx.font = '500 17.5px "Inter", -apple-system, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  ctx.font = '500 17px "Inter", -apple-system, sans-serif';
   const rawArtist = card.track.artist;
   const displayArtist = rawArtist.length > 25 ? `${rawArtist.slice(0, 24)}…` : rawArtist;
-  ctx.fillText(displayArtist, pad, metaTop + 49, artSide - 46);
+  ctx.fillText(displayArtist, pad, metaTop + 48, artSide - 44);
 
-  drawSpotifyLikedBadge(ctx, CARD_W - pad - 17, metaTop + 28, 16, card.liked);
+  drawMinimalistOutlineHeart(ctx, CARD_W - pad - 15, metaTop + 28, 22, card.liked);
 
-  // 6. Spotify Precision Scrubber + Pure-White Thumb + Monospace Timestamps
-  const barY = metaTop + 68;
-  const barH = 6.0;
+  // 6. Thin Crisp White Scrubber + Refined Timestamps
+  const barY = metaTop + 70;
+  const barH = 4.5;
   const barW = CARD_W - pad * 2;
   const ratio = clamp(card.progressRatio, 0.06, 0.94);
   const fillW = barW * ratio;
@@ -828,69 +898,40 @@ function renderFlatLiquidCardOffscreen(
   drawRoundedRect(ctx, pad, barY, fillW, barH, barH / 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(pad + fillW, barY + barH / 2, 7.5, 0, Math.PI * 2);
+  ctx.arc(pad + fillW, barY + barH / 2, 5.8, 0, Math.PI * 2);
   ctx.fill();
 
   const totalDur = Math.max(60, card.track.durationSeconds || 212);
   const elapsed = totalDur * ratio;
   const remain = Math.max(0, totalDur - elapsed);
-  ctx.font = '600 13.5px ui-monospace, "Cascadia Mono", monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.76)';
+  ctx.font = '600 13px ui-monospace, "Cascadia Mono", monospace';
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
   ctx.textAlign = 'left';
-  ctx.fillText(formatDuration(elapsed), pad, barY + 25);
+  ctx.fillText(formatDuration(elapsed), pad, barY + 23);
   ctx.textAlign = 'right';
-  ctx.fillText(`-${formatDuration(remain)}`, CARD_W - pad, barY + 25);
+  ctx.fillText(`-${formatDuration(remain)}`, CARD_W - pad, barY + 23);
 
-  // 7. Spotify Signature 5-Control Transport Row: [Shuffle]  [|◄]  [( || )]  [►|]  [Repeat]
-  const ctrlY = barY + 64;
+  // 7. Clean Minimalist Transport Row: <<   ||   >>
+  const ctrlY = barY + 58;
   const midX = CARD_W * 0.5;
-  const playR = 31;
 
-  ctx.fillStyle = 'rgba(0,0,0,0.26)';
-  ctx.beginPath();
-  ctx.arc(midX, ctrlY + 5, playR, 0, Math.PI * 2);
+  drawDoubleChevronTransport(ctx, midX - 78, ctrlY, 20, false);
+
+  // Crisp pure-white pause bars with subtle shadow
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  drawRoundedRect(ctx, midX - 12, ctrlY - 14, 8.5, 32, 4);
   ctx.fill();
-
+  drawRoundedRect(ctx, midX + 3.5, ctrlY - 14, 8.5, 32, 4);
+  ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(midX, ctrlY, playR, 0, Math.PI * 2);
+  drawRoundedRect(ctx, midX - 12, ctrlY - 16, 8.5, 32, 4);
   ctx.fill();
-
-  ctx.fillStyle = 'rgb(20, 23, 31)';
-  drawRoundedRect(ctx, midX - 10.5, ctrlY - 13, 7.5, 26, 2.5);
+  drawRoundedRect(ctx, midX + 3.5, ctrlY - 16, 8.5, 32, 4);
   ctx.fill();
-  drawRoundedRect(ctx, midX + 3.0, ctrlY - 13, 7.5, 26, 2.5);
-  ctx.fill();
+  ctx.restore();
 
-  drawSpotifySkip(ctx, midX - 78, ctrlY, 15, false);
-  drawSpotifySkip(ctx, midX + 78, ctrlY, 15, true);
-
-  drawShuffleGlyph(ctx, pad + 16, ctrlY, 11.5);
-  ctx.fillStyle = SPOTIFY_EMERALD;
-  ctx.beginPath();
-  ctx.arc(pad + 16, ctrlY + 19.5, 2.6, 0, Math.PI * 2);
-  ctx.fill();
-  drawRepeatGlyph(ctx, CARD_W - pad - 16, ctrlY, 11.5);
-
-  // 8. Spotify Bottom Device Strip ("Aurora Spatial Audio" + 3-bar queue icon)
-  const footY = ctrlY + 46;
-  ctx.fillStyle = SPOTIFY_EMERALD;
-  ctx.beginPath();
-  ctx.arc(pad + 3.5, footY - 4, 3.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.font = '700 12.5px "Plus Jakarta Sans", -apple-system, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.fillText('Aurora Spatial Audio', pad + 13, footY);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.68)';
-  for (let row = 0; row < 3; row++) {
-    const lw = row === 2 ? 12 : 18;
-    const ly = footY - 9 + row * 5.2;
-    drawRoundedRect(ctx, CARD_W - pad - 18, ly, lw, 2.2, 1.1);
-    ctx.fill();
-  }
+  drawDoubleChevronTransport(ctx, midX + 78, ctrlY, 20, true);
 
   return off;
 }
@@ -949,6 +990,7 @@ function drawProjected3DCard(
   ctx: CanvasRenderingContext2D,
   cardCanvas: HTMLCanvasElement,
   frostedBackdrop: HTMLCanvasElement | null,
+  bgMotion: LivingParallaxMotion,
   canvasW: number,
   canvasH: number,
   cx: number,
@@ -959,7 +1001,8 @@ function drawProjected3DCard(
   tiltYDeg: number,
   rotateZDeg: number,
   altitude: number,
-  liquidIntensity: number
+  liquidIntensity: number,
+  glintSlideOffset = 0
 ): { glintX: number; glintY: number } {
   const clampedTiltX = clamp(tiltXDeg, -36, 36);
   const clampedTiltY = clamp(tiltYDeg, -40, 40);
@@ -979,10 +1022,10 @@ function drawProjected3DCard(
 
   // Step A: Dynamic Dual-Layer Feathered Rounded 3D Floating Shadow (ZERO sharp polygon corners!)
   const shadowShiftX = -sinY * targetW * 0.1;
-  const shadowShiftY = targetH * (0.056 + altitude * 0.018);
-  const ambientAlpha = clamp(0.48 - altitude * 0.08, 0.3, 0.56);
-  const contactAlpha = clamp(0.22 - altitude * 0.04, 0.12, 0.28);
-  const shadowScale = 1 + altitude * 0.032;
+  const shadowShiftY = targetH * (0.052 + altitude * 0.016);
+  const ambientAlpha = clamp(0.42 - altitude * 0.07, 0.26, 0.5);
+  const contactAlpha = clamp(0.18 - altitude * 0.03, 0.1, 0.24);
+  const shadowScale = 1 + altitude * 0.028;
 
   const padRatioW = (CARD_W + SHADOW_PAD * 2) / CARD_W;
   const padRatioH = (CARD_H + SHADOW_PAD * 2) / CARD_H;
@@ -1026,18 +1069,19 @@ function drawProjected3DCard(
 
       sctx.save();
       sctx.globalCompositeOperation = 'source-in';
-      sctx.drawImage(frostedBackdrop, 0, 0);
+      sctx.translate(canvasW * 0.5 + bgMotion.bgTx, canvasH * 0.5 + bgMotion.bgTy);
+      sctx.scale(bgMotion.bgScale, bgMotion.bgScale);
+      sctx.drawImage(frostedBackdrop, -canvasW * 0.5, -canvasH * 0.5);
       sctx.restore();
 
       ctx.save();
-      ctx.globalAlpha = clamp(0.45 + liquidIntensity * 0.55, 0, 1);
+      ctx.globalAlpha = clamp(0.55 + liquidIntensity * 0.45, 0, 1);
       ctx.drawImage(scratch, 0, 0);
       ctx.restore();
     }
   }
 
-  // Step C: Composite the translucent frosted Spotify Liquid Glass UI card right over the refracted blur!
-  // Axis-aligned warp -> single rotated hardware drawImage -> razor-crisp cover art with ZERO moiré lines!
+  // Step C: Composite the translucent frosted Auvalys/Aurora Liquid Glass UI card right over the refracted blur!
   const cardWarp = warpQuadAxisAligned(cardCanvas, projW, projH, perspY, skewY);
   ctx.save();
   ctx.translate(cx, cy);
@@ -1047,11 +1091,11 @@ function drawProjected3DCard(
   ctx.drawImage(cardWarp.canvas, -cardWarp.halfW, -cardWarp.halfH);
   ctx.restore();
 
-  // Compute exact world position of top-left curved shoulder for optical lens flare
+  // Compute traveling world position along top-left curved shoulder for specular glint
   const leftH = projH * (1 - 0.5 * perspY);
   const leftMidY = -0.5 * projH * skewY;
-  const localGx = -projW / 2 + projW * 0.068;
-  const localGy = -(leftH / 2) + leftMidY + leftH * 0.048;
+  const localGx = -projW / 2 + projW * (0.075 + glintSlideOffset * 0.055);
+  const localGy = -(leftH / 2) + leftMidY + leftH * (0.046 + Math.abs(glintSlideOffset) * 0.012);
   const cosZ = Math.cos(radZ);
   const sinZ = Math.sin(radZ);
   return {
@@ -1061,7 +1105,7 @@ function drawProjected3DCard(
 }
 
 // ============================================================================
-// COMPLETE POSTER FRAME RENDER (100% STATIC BG/SUBJECT + 3D FLOATING PANELS!)
+// COMPLETE POSTER FRAME RENDER (LIVE PHOTO 3D V2: SUBTLE PARALLAX + REAL SUBJECT SHADOW)
 // ============================================================================
 
 export function renderDepthCollagePoster(
@@ -1071,22 +1115,27 @@ export function renderDepthCollagePoster(
   const { W, H } = getCanvasDimensions(opts.aspect);
   const isLive = opts.isLiveMotion ?? opts.animPhase > 0;
   const theta = clamp(opts.animPhase, 0, 1) * Math.PI * 2;
+  const motion = computeLivingParallaxMotion(opts.animPhase, isLive, W, H);
   const baseCardW = opts.aspect === '1x1' ? W * 0.27 : opts.aspect === '4x5' ? W * 0.32 : W * 0.38;
   const baseCardH = baseCardW * (CARD_H / CARD_W);
 
   ctx.save();
   ctx.clearRect(0, 0, W, H);
 
-  // 1. Rock-Solid Static Background Photo + Vignette (cached ONCE — ZERO zoom/drift/distortion!)
+  // 1. Background Photo + Vignette with subtle counter-parallax in Live Photo mode
   const backdrop = getOrBuildStaticBackdrop(W, H, opts.photoImg, opts.bgBlur, opts.liquidIntensity);
-  ctx.drawImage(backdrop.baseWithVignette, 0, 0);
+  ctx.save();
+  ctx.translate(W * 0.5 + motion.bgTx, H * 0.5 + motion.bgTy);
+  ctx.scale(motion.bgScale, motion.bgScale);
+  ctx.drawImage(backdrop.baseWithVignette, -W * 0.5, -H * 0.5);
+  ctx.restore();
 
   // 2. Behind-Subject Emoji Stickers
   const drawEmojis = (inFront: boolean) => {
     for (const st of opts.emojis) {
       if (st.inFrontOfSubject !== inFront) continue;
       const ex = clamp(st.x, 0.06, 0.94) * W;
-      const bob = isLive ? Math.sin(theta + st.x * 6) * 8 * (H / 1920) : 0;
+      const bob = isLive ? Math.sin(theta + st.x * 6) * 7 * (H / 1920) : 0;
       const ey = clamp(st.y, 0.06, 0.94) * H + bob;
       const fontSize = Math.round(W * 0.098 * clamp(st.scale, 0.5, 2.2));
       ctx.save();
@@ -1112,7 +1161,7 @@ export function renderDepthCollagePoster(
 
   drawEmojis(false);
 
-  // 3. Floating 1-5 3D Tilted Translucent Liquid Glass Music Cards (ONLY these levitate!)
+  // 3. Floating 1-5 3D Tilted Natural Translucent Glass Music Cards
   opts.cards.slice(0, 5).forEach((card, idx) => {
     const artImg = opts.artworkMap.get(card.track.id) || null;
     const offCard = getOrBuildFlatLiquidCard(
@@ -1125,20 +1174,21 @@ export function renderDepthCollagePoster(
 
     const normX = clamp(card.x, 0.06, 0.94);
     const normY = clamp(card.y, 0.08, 0.94);
-    // Edge-safe attenuation keeps floating strictly within safe frame margins (never ruins/clips screen!)
     const edgeMarginX = Math.min(normX, 1 - normX);
     const edgeMarginY = Math.min(normY, 1 - normY);
     const dampX = clamp((edgeMarginX - 0.14) / 0.12, 0.25, 1.0);
     const dampY = clamp((edgeMarginY - 0.14) / 0.12, 0.35, 1.0);
 
+    // Smooth out-of-phase 3D levitation (ty ±12px, subtle tilt sway + traveling corner specular glint)
     const bobNorm = isLive ? Math.sin(theta + idx * 1.65) : 0;
-    const altitude = -bobNorm; // +1 at peak float lift, -1 at lowest dip
-    const floatY = isLive ? bobNorm * 20 * (H / 1920) * dampY : 0;
-    const floatX = isLive ? Math.cos(theta + idx * 1.25) * 6.0 * (W / 1080) * dampX : 0;
-    const floatTiltY = isLive ? Math.sin(theta + idx * 1.15) * 6.2 : 0;
-    const floatTiltX = isLive ? Math.cos(theta + idx * 0.95) * 4.4 : 0;
-    const floatRotZ = isLive ? Math.sin(theta + idx * 1.4) * 2.0 : 0;
-    const twinkle = isLive ? 0.84 + 0.16 * Math.sin(theta * 2 + idx * 1.9) : 1.0;
+    const altitude = -bobNorm;
+    const floatY = isLive ? bobNorm * 12.5 * (H / 1920) * dampY : 0;
+    const floatX = isLive ? Math.cos(theta + idx * 1.25) * 4.5 * (W / 1080) * dampX : 0;
+    const floatTiltY = isLive ? Math.sin(theta + idx * 1.15) * 4.8 : 0;
+    const floatTiltX = isLive ? Math.cos(theta + idx * 0.95) * 3.4 : 0;
+    const floatRotZ = isLive ? Math.sin(theta + idx * 1.4) * 1.5 : 0;
+    const glintSlide = isLive ? Math.sin(theta + idx * 1.35) : 0;
+    const twinkle = isLive ? 0.8 + 0.2 * Math.sin(theta * 2 + idx * 1.9) : 1.0;
 
     const cx = normX * W + floatX;
     const cy = normY * H + floatY;
@@ -1150,6 +1200,7 @@ export function renderDepthCollagePoster(
       ctx,
       offCard,
       backdrop.frostedBackdrop,
+      motion,
       W,
       H,
       cx,
@@ -1160,18 +1211,19 @@ export function renderDepthCollagePoster(
       card.tiltY + floatTiltY,
       card.rotateZ + floatRotZ,
       altitude,
-      opts.liquidIntensity
+      opts.liquidIntensity,
+      glintSlide
     );
 
-    // Photographic Anamorphic Optical Lens Flare on projected top-left curved shoulder
+    // Soft traveling specular glint at top-left curved glass edge
     const flareStrength = opts.glintIntensity * twinkle;
     if (flareStrength > 0.04) {
       drawOpticalLensFlare(
         ctx,
         glintX,
         glintY,
-        w * 0.4 * (0.65 + 0.35 * clamp(flareStrength, 0, 1.2)),
-        clamp(flareStrength, 0, 1),
+        w * 0.36 * (0.68 + 0.32 * clamp(flareStrength, 0, 1.15)),
+        clamp(flareStrength * 0.92, 0, 1),
         card.rotateZ + floatRotZ + 18
       );
     }
@@ -1190,9 +1242,34 @@ export function renderDepthCollagePoster(
     }
   });
 
-  // 4. AI Foreground Subject Cutout — 100% STATIC (pixel-locked to background photo!)
+  // 4A. Real Projected Subject Drop/Contact Shadow — cast BETWEEN the 3D music cards & foreground cutout!
   const reveal = opts.revealProgress ?? 1;
   if (opts.subjectPopOut && opts.cutoutImg && reveal > 0.01) {
+    const sx = W / 1080;
+    const sy = H / 1920;
+
+    if (opts.subjectDepthShadow > 0.02) {
+      const shadowCanvas = getOrBuildSubjectShadowCanvas(opts.cutoutImg, W, H);
+      const shadowAlpha = clamp(0.42 * opts.subjectDepthShadow, 0, 0.46);
+      const shadowOffX = 8 * sx * clamp(opts.subjectDepthShadow, 0.4, 1.2);
+      const shadowOffY = 12 * sy * clamp(opts.subjectDepthShadow, 0.4, 1.2);
+
+      ctx.save();
+      if (reveal < 0.99) {
+        const clipTop = H * (1 - reveal);
+        ctx.beginPath();
+        ctx.rect(0, clipTop, W, H - clipTop);
+        ctx.clip();
+      }
+      ctx.globalAlpha = shadowAlpha;
+      ctx.translate(W * 0.5 + motion.fgTx + shadowOffX, H * 0.5 + motion.fgTy + shadowOffY);
+      ctx.rotate((motion.fgRotDeg * Math.PI) / 180);
+      ctx.scale(motion.fgScale, motion.fgScale);
+      ctx.drawImage(shadowCanvas, -W * 0.5, -H * 0.5);
+      ctx.restore();
+    }
+
+    // 4B. AI Foreground Subject Cutout with subtle living depth breathing parallax
     ctx.save();
     if (reveal < 0.99) {
       const clipTop = H * (1 - reveal);
@@ -1200,35 +1277,29 @@ export function renderDepthCollagePoster(
       ctx.rect(0, clipTop, W, H - clipTop);
       ctx.clip();
     }
-
-    if (opts.subjectDepthShadow > 0.02) {
-      ctx.shadowColor = `rgba(0, 0, 0, ${(0.48 * opts.subjectDepthShadow).toFixed(3)})`;
-      ctx.shadowBlur = Math.round(W * 0.026 * opts.subjectDepthShadow);
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = Math.round(H * 0.008 * opts.subjectDepthShadow);
-    }
-    drawCoverImage(ctx, opts.cutoutImg, 0, 0, W, H);
+    ctx.translate(W * 0.5 + motion.fgTx, H * 0.5 + motion.fgTy);
+    ctx.rotate((motion.fgRotDeg * Math.PI) / 180);
+    ctx.scale(motion.fgScale, motion.fgScale);
+    drawCoverImage(ctx, opts.cutoutImg, -W * 0.5, -H * 0.5, W, H);
     ctx.restore();
   }
 
   // 5. Front-of-Subject Emoji Stickers
   drawEmojis(true);
 
-  // 6. Real Glossy Transparent+Fog Aurora Watermark at TOP-CENTER (100% STATIC, matches iOS & Android!)
-  if (opts.showWatermark) {
-    if (opts.watermarkImg && opts.watermarkImg.naturalWidth > 0) {
-      const wmRatio = opts.watermarkImg.naturalHeight / Math.max(1, opts.watermarkImg.naturalWidth);
-      const wmW = Math.min(W * 0.22, (H * 0.088) / Math.max(0.1, wmRatio));
-      const wmH = wmW * wmRatio;
-      const wmCenterY = Math.max(wmH * 0.5 + H * 0.024, H * 0.068);
-      ctx.save();
-      ctx.globalAlpha = 0.96;
-      ctx.drawImage(opts.watermarkImg, (W - wmW) * 0.5, wmCenterY - wmH * 0.5, wmW, wmH);
-      ctx.restore();
-    } else {
-      const wmSize = opts.aspect === '1x1' ? 74 : 88;
-      drawAuroraTransparentIcon(ctx, W * 0.5, H * 0.068, wmSize, 0.94, false);
-    }
+  // 6. Permanent Unremovable Aurora Watermark at TOP-CENTER (always rendered on preview, PNG, and video!)
+  if (opts.watermarkImg && opts.watermarkImg.naturalWidth > 0) {
+    const wmRatio = opts.watermarkImg.naturalHeight / Math.max(1, opts.watermarkImg.naturalWidth);
+    const wmW = Math.min(W * 0.22, (H * 0.088) / Math.max(0.1, wmRatio));
+    const wmH = wmW * wmRatio;
+    const wmCenterY = Math.max(wmH * 0.5 + H * 0.024, H * 0.068);
+    ctx.save();
+    ctx.globalAlpha = 0.96;
+    ctx.drawImage(opts.watermarkImg, (W - wmW) * 0.5, wmCenterY - wmH * 0.5, wmW, wmH);
+    ctx.restore();
+  } else {
+    const wmSize = opts.aspect === '1x1' ? 74 : 88;
+    drawAuroraTransparentIcon(ctx, W * 0.5, H * 0.068, wmSize, 0.94, false);
   }
 
   ctx.restore();

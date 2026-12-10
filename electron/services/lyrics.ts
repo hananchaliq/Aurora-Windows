@@ -1,5 +1,8 @@
+import { fetchYTMusicPlainLyrics, type YTMusicCookieSession } from './ytmusic';
+
 export interface FetchedLyricsPayload {
-  syncedLrc: string;
+  syncedLrc?: string;
+  plainLyrics?: string;
   lrcDurationSeconds?: number;
   source: string;
 }
@@ -107,6 +110,112 @@ function countSyncedLines(lrc: string): number {
   return matches ? matches.length : 0;
 }
 
+function countPlainLines(plain: string): number {
+  return plain
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0).length;
+}
+
+/**
+ * Extracts alternate title/artist hints when YouTube titles are formatted like "Artist - Song Title".
+ */
+function splitDashTitleAndArtist(rawTitle: string): { altArtist?: string; altTitle?: string } {
+  const parts = rawTitle.split(/\s+[-–—|]\s+/);
+  if (parts.length < 2) return {};
+  const left = parts[0]?.trim() || '';
+  const right = parts.slice(1).join(' - ').trim();
+  if (left.length >= 2 && right.length >= 2) {
+    return { altArtist: left, altTitle: cleanTrackTitleForLyrics(right) || right };
+  }
+  return {};
+}
+
+/**
+ * Tier 2 relaxed fuzzy validator for LRCLIB:
+ * - Still strictly rejects explicit instrumentals (by track title or LRCLIB flag).
+ * - Relaxes duration tolerance and artist matching (handles YouTube reupload/lyric channel names
+ *   and "Artist - Title" video titles) so obscure tracks still find genuine lyrics cleanly.
+ */
+export function evaluateRelaxedLyricsCandidate(
+  rawTitle: string,
+  rawArtist: string,
+  trackDurationSeconds: number,
+  candidate: LyricsCandidateInput
+): { valid: boolean; score: number; hasSynced: boolean } {
+  if (isInstrumentalTrackTitle(rawTitle)) return { valid: false, score: 0, hasSynced: false };
+  if (candidate.instrumental) return { valid: false, score: 0, hasSynced: false };
+
+  const synced = typeof candidate.syncedLyrics === 'string' ? candidate.syncedLyrics.trim() : '';
+  const plain = typeof candidate.plainLyrics === 'string' ? candidate.plainLyrics.trim() : '';
+  const hasSynced = Boolean(synced && countSyncedLines(synced) >= 4);
+  const hasPlain = Boolean(plain && countPlainLines(plain) >= 4);
+  if (!hasSynced && !hasPlain) return { valid: false, score: 0, hasSynced: false };
+
+  const cleanTitle = cleanTrackTitleForLyrics(rawTitle) || rawTitle.trim();
+  const cleanArtist = cleanArtistForLyrics(rawArtist);
+  const { altTitle, altArtist } = splitDashTitleAndArtist(rawTitle);
+
+  const candTitle = cleanTrackTitleForLyrics(String(candidate.trackName || '')) || String(candidate.trackName || '').trim();
+  const candArtist = cleanArtistForLyrics(String(candidate.artistName || ''));
+
+  const titleSim = Math.max(
+    computeTextSimilarity(cleanTitle, candTitle),
+    altTitle ? computeTextSimilarity(altTitle, candTitle) : 0
+  );
+  if (titleSim < 0.54) return { valid: false, score: 0, hasSynced: false };
+
+  const normRawTitle = normalizeForCompare(rawTitle);
+  const normRawArtist = normalizeForCompare(rawArtist);
+  const normCandArtist = normalizeForCompare(candArtist);
+
+  const artistSim = Math.max(
+    computeTextSimilarity(cleanArtist, candArtist),
+    altArtist ? computeTextSimilarity(cleanArtistForLyrics(altArtist), candArtist) : 0
+  );
+  const artistTokens = new Set(tokenize(cleanArtist));
+  const candArtistTokens = tokenize(candArtist);
+  const sharedArtistToken = candArtistTokens.some((tok) => tok.length >= 3 && artistTokens.has(tok));
+  const artistMentioned =
+    normCandArtist.length >= 3 &&
+    (normRawTitle.includes(normCandArtist) || normRawArtist.includes(normCandArtist));
+
+  const candDur = Number(candidate.duration);
+  const hasDur = trackDurationSeconds > 15 && Number.isFinite(candDur) && candDur > 15;
+  const isSpeedMod = isSpeedModifiedTrackTitle(rawTitle);
+
+  let durationScore = 0.45;
+  let durationTight = false;
+  if (hasDur) {
+    const diff = Math.abs(candDur - trackDurationSeconds);
+    if (isSpeedMod) {
+      const ratio = trackDurationSeconds / candDur;
+      if (ratio < 0.55 || ratio > 1.75) return { valid: false, score: 0, hasSynced: false };
+      durationScore = Math.max(0.15, 1 - Math.abs(ratio - 1) * 0.7);
+      durationTight = ratio >= 0.7 && ratio <= 1.45;
+    } else {
+      if (diff > 38) return { valid: false, score: 0, hasSynced: false };
+      durationScore = Math.max(0.15, 1 - diff / 42);
+      durationTight = diff <= 20;
+    }
+  } else if (titleSim < 0.72) {
+    return { valid: false, score: 0, hasSynced: false };
+  }
+
+  // Allow strong title + tight duration match even if YT uploader channel differs from official artist
+  const artistOk =
+    artistSim >= 0.3 ||
+    sharedArtistToken ||
+    artistMentioned ||
+    (titleSim >= 0.86 && durationTight);
+  if (!artistOk) return { valid: false, score: 0, hasSynced: false };
+
+  const syncedBonus = hasSynced ? 0.14 : 0;
+  const effectiveArtist = Math.max(artistSim, artistMentioned ? 0.75 : sharedArtistToken ? 0.58 : 0.32);
+  const score = titleSim * 0.52 + effectiveArtist * 0.28 + durationScore * 0.2 + syncedBonus;
+  return { valid: true, score, hasSynced };
+}
+
 /**
  * Strict anti-hallucination validator: rejects wrong songs, instrumentals,
  * unsynced plain lyrics, and mismatched durations so Aurora NEVER shows
@@ -168,7 +277,9 @@ export function evaluateLyricsCandidate(
 export async function fetchLyrics(
   title: string,
   artist: string,
-  durationSeconds: number
+  durationSeconds: number,
+  videoId?: string,
+  session?: YTMusicCookieSession | null
 ): Promise<FetchedLyricsPayload | null> {
   if (!title.trim() || isInstrumentalTrackTitle(title)) {
     return null;
@@ -176,9 +287,11 @@ export async function fetchLyrics(
 
   const cleanTitle = cleanTrackTitleForLyrics(title) || title.trim();
   const cleanArtist = cleanArtistForLyrics(artist);
+  const { altTitle, altArtist } = splitDashTitleAndArtist(title);
+  const collectedCandidates: LyricsCandidateInput[] = [];
 
   try {
-    // 1. Try exact LRCLIB /api/get first
+    // Tier 1: Exact LRCLIB /api/get first (strict synced)
     if (cleanArtist && !isSpeedModifiedTrackTitle(title)) {
       const params = new URLSearchParams({
         track_name: cleanTitle,
@@ -187,11 +300,12 @@ export async function fetchLyrics(
       if (durationSeconds > 15) params.set('duration', String(Math.round(durationSeconds)));
 
       const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-        headers: { 'User-Agent': 'AuroraMusic/1.4.0 (Windows)' },
+        headers: { 'User-Agent': 'AuroraMusic/1.5.0 (Windows)' },
         signal: AbortSignal.timeout(8000),
       });
       if (res.ok) {
         const data: LyricsCandidateInput = await res.json();
+        collectedCandidates.push(data);
         const check = evaluateLyricsCandidate(title, artist, durationSeconds, data);
         if (check.valid && data.syncedLyrics) {
           return {
@@ -203,16 +317,23 @@ export async function fetchLyrics(
       }
     }
 
-    // 2. Search LRCLIB and strictly validate every candidate before accepting
+    // Tier 1 (continued): Search LRCLIB with strict validation
     const queries = Array.from(
-      new Set([`${cleanTitle} ${cleanArtist}`.trim(), cleanTitle].filter((q) => q.length >= 2))
+      new Set(
+        [
+          `${cleanTitle} ${cleanArtist}`.trim(),
+          cleanTitle,
+          altTitle && altArtist ? `${altTitle} ${altArtist}`.trim() : '',
+          altTitle || '',
+        ].filter((q) => q.length >= 2)
+      )
     );
-    let bestHit: { candidate: LyricsCandidateInput; score: number } | null = null;
+    let bestStrictHit: { candidate: LyricsCandidateInput; score: number } | null = null;
 
     for (const qStr of queries) {
       const q = new URLSearchParams({ q: qStr });
       const searchRes = await fetch(`https://lrclib.net/api/search?${q.toString()}`, {
-        headers: { 'User-Agent': 'AuroraMusic/1.4.0 (Windows)' },
+        headers: { 'User-Agent': 'AuroraMusic/1.5.0 (Windows)' },
         signal: AbortSignal.timeout(8000),
       });
       if (!searchRes.ok) continue;
@@ -220,25 +341,89 @@ export async function fetchLyrics(
       if (!Array.isArray(list) || list.length === 0) continue;
 
       for (const item of list) {
+        collectedCandidates.push(item);
         const check = evaluateLyricsCandidate(title, artist, durationSeconds, item);
-        if (check.valid && (!bestHit || check.score > bestHit.score)) {
-          bestHit = { candidate: item, score: check.score };
+        if (check.valid && (!bestStrictHit || check.score > bestStrictHit.score)) {
+          bestStrictHit = { candidate: item, score: check.score };
         }
       }
-      if (bestHit && bestHit.score >= 0.84) break;
+      if (bestStrictHit && bestStrictHit.score >= 0.84) break;
     }
 
-    if (bestHit?.candidate.syncedLyrics) {
+    if (bestStrictHit?.candidate.syncedLyrics) {
       return {
-        syncedLrc: String(bestHit.candidate.syncedLyrics),
-        lrcDurationSeconds: Number.isFinite(Number(bestHit.candidate.duration))
-          ? Number(bestHit.candidate.duration)
+        syncedLrc: String(bestStrictHit.candidate.syncedLyrics),
+        lrcDurationSeconds: Number.isFinite(Number(bestStrictHit.candidate.duration))
+          ? Number(bestStrictHit.candidate.duration)
           : undefined,
         source: 'LRCLIB Synced',
       };
     }
+
+    // Tier 2: LRCLIB relaxed fuzzy match (looser duration/artist matching; rejects instrumentals)
+    let bestRelaxedSynced: { candidate: LyricsCandidateInput; score: number } | null = null;
+    let bestRelaxedPlain: { candidate: LyricsCandidateInput; score: number } | null = null;
+
+    for (const item of collectedCandidates) {
+      const relaxed = evaluateRelaxedLyricsCandidate(title, artist, durationSeconds, item);
+      if (!relaxed.valid) continue;
+      if (relaxed.hasSynced && item.syncedLyrics) {
+        if (!bestRelaxedSynced || relaxed.score > bestRelaxedSynced.score) {
+          bestRelaxedSynced = { candidate: item, score: relaxed.score };
+        }
+      } else if (item.plainLyrics) {
+        if (!bestRelaxedPlain || relaxed.score > bestRelaxedPlain.score) {
+          bestRelaxedPlain = { candidate: item, score: relaxed.score };
+        }
+      }
+    }
+
+    if (bestRelaxedSynced?.candidate.syncedLyrics) {
+      return {
+        syncedLrc: String(bestRelaxedSynced.candidate.syncedLyrics),
+        lrcDurationSeconds: Number.isFinite(Number(bestRelaxedSynced.candidate.duration))
+          ? Number(bestRelaxedSynced.candidate.duration)
+          : undefined,
+        source: 'LRCLIB Synced',
+      };
+    }
+
+    // Tier 3: YouTube Music native lyrics fallback (InnerTube `next` -> `browse` `MPLYt...`)
+    if (videoId) {
+      const ytPlain = await fetchYTMusicPlainLyrics(videoId, session);
+      if (ytPlain) {
+        return {
+          plainLyrics: ytPlain,
+          source: 'Lirik YT Music',
+        };
+      }
+    }
+
+    // Secondary plain fallback from Tier 2 LRCLIB relaxed match if YT Music has no lyrics tab
+    if (bestRelaxedPlain?.candidate.plainLyrics) {
+      return {
+        plainLyrics: String(bestRelaxedPlain.candidate.plainLyrics).trim(),
+        lrcDurationSeconds: Number.isFinite(Number(bestRelaxedPlain.candidate.duration))
+          ? Number(bestRelaxedPlain.candidate.duration)
+          : undefined,
+        source: 'LRCLIB',
+      };
+    }
   } catch {
-    // Offline or network unavailable — never fabricate lyrics
+    // If LRCLIB network failed, still attempt Tier 3 YouTube Music native lyrics fallback
+    if (videoId) {
+      try {
+        const ytPlain = await fetchYTMusicPlainLyrics(videoId, session);
+        if (ytPlain) {
+          return {
+            plainLyrics: ytPlain,
+            source: 'Lirik YT Music',
+          };
+        }
+      } catch {
+        // Offline or network unavailable — never fabricate lyrics
+      }
+    }
   }
 
   return null;

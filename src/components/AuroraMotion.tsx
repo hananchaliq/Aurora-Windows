@@ -6,6 +6,46 @@ import {
   type Transition,
   type HTMLMotionProps,
 } from 'framer-motion';
+import { auroraEngine } from '../core/audioEngine';
+
+/**
+ * Buttery 60/120fps iOS-style vertical scroll interpolator (quartic ease-out).
+ * Returns a cancellation function so manual user scroll interrupts immediately.
+ */
+export function smoothScrollContainerTo(
+  container: HTMLElement,
+  targetTop: number,
+  durationMs = 540
+): () => void {
+  const clampedTarget = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, targetTop));
+  const startTop = container.scrollTop;
+  const delta = clampedTarget - startTop;
+  if (Math.abs(delta) < 1 || durationMs <= 0) {
+    container.scrollTop = clampedTarget;
+    return () => {};
+  }
+
+  let rafId = 0;
+  let cancelled = false;
+  const startTime = performance.now();
+
+  const step = (now: number) => {
+    if (cancelled) return;
+    const t = Math.min(1, (now - startTime) / durationMs);
+    // Silky Apple-style easeOutQuart deceleration
+    const eased = 1 - Math.pow(1 - t, 4);
+    container.scrollTop = startTop + delta * eased;
+    if (t < 1) {
+      rafId = window.requestAnimationFrame(step);
+    }
+  };
+
+  rafId = window.requestAnimationFrame(step);
+  return () => {
+    cancelled = true;
+    if (rafId) window.cancelAnimationFrame(rafId);
+  };
+}
 
 /**
  * Exact 1:1 mathematical equivalents of Aurora-iOS SwiftUI springs (`DesignTokens.swift` & `LivingInteractiveEffects.swift`)
@@ -127,31 +167,91 @@ export const TactileBounceButton: React.FC<TactileBounceButtonProps> = ({
 );
 
 /**
- * Exact 1:1 port of Aurora-iOS `LiveAudioVisualizerBars` (`LivingInteractiveEffects.swift`):
- * Smooth 3-bar fluid sine-wave equalizer synced to playback state.
+ * Real beat-reactive WebAudio spectrum mini waveform (zero overhead when paused!).
+ * Drives DOM transforms directly via refs at 60fps from `auroraEngine.subscribeAudioEnergy`
+ * so playback spectrum animation triggers ZERO React re-renders per frame.
  */
 export const LiveAudioVisualizerBars: React.FC<{
   isPlaying: boolean;
   tint?: string;
   barWidth?: number;
   maxHeight?: number;
+  barCount?: 3 | 4;
   className?: string;
 }> = ({
   isPlaying,
   tint = '#4CC9F0',
   barWidth = 2.6,
   maxHeight = 14,
+  barCount = 3,
   className = '',
 }) => {
   const prefersReduced = useReducedMotion();
-  const staticScales = isPlaying ? [0.62, 1.0, 0.48] : [0.28, 0.42, 0.24];
-  const keyframes = [
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const [hasLiveAudio, setHasLiveAudio] = useState(false);
+
+  const staticScales =
+    barCount === 4
+      ? isPlaying
+        ? [0.52, 0.94, 0.68, 0.42]
+        : [0.24, 0.38, 0.3, 0.2]
+      : isPlaying
+        ? [0.62, 1.0, 0.48]
+        : [0.28, 0.42, 0.24];
+
+  useEffect(() => {
+    if (!isPlaying || prefersReduced) {
+      setHasLiveAudio(false);
+      barRefs.current.forEach((el, idx) => {
+        if (el) el.style.transform = `scaleY(${staticScales[idx] ?? 0.28})`;
+      });
+      return;
+    }
+
+    let seenLive = false;
+    const unsub = auroraEngine.subscribeAudioEnergy((frame) => {
+      if (frame.isLiveSignal) {
+        if (!seenLive) {
+          seenLive = true;
+          setHasLiveAudio(true);
+        }
+        const vals =
+          barCount === 4
+            ? [
+                Math.max(0.18, frame.bars[0]),
+                Math.max(0.2, Math.min(1, frame.bars[1] * 1.08 + frame.bass * 0.16)),
+                Math.max(0.18, frame.bars[2]),
+                Math.max(0.16, frame.bars[3]),
+              ]
+            : [
+                Math.max(0.18, frame.bars[0]),
+                Math.max(0.22, Math.min(1, (frame.bars[1] + frame.bass) * 0.65)),
+                Math.max(0.18, frame.bars[2]),
+              ];
+        for (let i = 0; i < barCount; i++) {
+          const el = barRefs.current[i];
+          if (el) el.style.transform = `scaleY(${vals[i].toFixed(3)})`;
+        }
+      } else if (seenLive) {
+        // Brief quiet passage during playback: rest gently low
+        for (let i = 0; i < barCount; i++) {
+          const el = barRefs.current[i];
+          if (el) el.style.transform = `scaleY(0.18)`;
+        }
+      }
+    });
+
+    return unsub;
+  }, [isPlaying, prefersReduced, barCount]);
+
+  const fallbackKeyframes = [
     [0.26, 0.94, 0.45, 0.82, 0.26],
-    [0.88, 0.30, 1.0, 0.42, 0.88],
+    [0.88, 0.3, 1.0, 0.42, 0.88],
     [0.42, 0.78, 0.24, 0.92, 0.42],
+    [0.3, 0.68, 0.84, 0.34, 0.3],
   ];
-  const durations = [0.78, 0.64, 0.86];
-  const animateLive = isPlaying && !prefersReduced;
+  const fallbackDurations = [0.78, 0.64, 0.86, 0.72];
+  const animateFallback = isPlaying && !prefersReduced && !hasLiveAudio;
 
   return (
     <span
@@ -159,37 +259,102 @@ export const LiveAudioVisualizerBars: React.FC<{
       style={{ height: maxHeight }}
       aria-hidden="true"
     >
-      {[0, 1, 2].map((idx) => (
-        <motion.span
-          key={idx}
-          className="rounded-full block will-change-transform"
-          style={{
-            width: barWidth,
-            height: maxHeight,
-            backgroundColor: tint,
-            transformOrigin: 'bottom center',
-          }}
-          animate={{
-            scaleY: animateLive ? keyframes[idx] : staticScales[idx],
-          }}
-          transition={
-            animateLive
-              ? {
-                  duration: durations[idx],
-                  repeat: Infinity,
-                  ease: 'easeInOut',
-                }
-              : { duration: 0.24, ease: 'easeOut' }
-          }
-        />
-      ))}
+      {Array.from({ length: barCount }).map((_, idx) =>
+        hasLiveAudio && isPlaying && !prefersReduced ? (
+          <span
+            key={idx}
+            ref={(el) => {
+              barRefs.current[idx] = el;
+            }}
+            className="rounded-full block will-change-transform transition-transform duration-75 ease-out"
+            style={{
+              width: barWidth,
+              height: maxHeight,
+              backgroundColor: tint,
+              transformOrigin: 'bottom center',
+              transform: `scaleY(${staticScales[idx] ?? 0.28})`,
+            }}
+          />
+        ) : (
+          <motion.span
+            key={idx}
+            ref={(el) => {
+              barRefs.current[idx] = el;
+            }}
+            className="rounded-full block will-change-transform"
+            style={{
+              width: barWidth,
+              height: maxHeight,
+              backgroundColor: tint,
+              transformOrigin: 'bottom center',
+            }}
+            animate={{
+              scaleY: animateFallback ? fallbackKeyframes[idx] : staticScales[idx],
+            }}
+            transition={
+              animateFallback
+                ? {
+                    duration: fallbackDurations[idx],
+                    repeat: Infinity,
+                    ease: 'easeInOut',
+                  }
+                : { duration: 0.24, ease: 'easeOut' }
+            }
+          />
+        )
+      )}
     </span>
   );
 };
 
 /**
- * Exact 1:1 port of Aurora-iOS `MarqueeText.swift`:
- * Smooth horizontal marquee ticker with alpha fade edges for overflowing titles.
+ * Subtle beat-reactive ambient glow layer driven directly by WebAudio bass + RMS energy
+ * via DOM ref (zero React re-renders & zero CPU/GPU overhead when paused).
+ */
+export const BeatReactiveGlow: React.FC<{
+  isPlaying: boolean;
+  color?: string;
+  intensity?: number;
+  className?: string;
+}> = ({ isPlaying, color = 'rgba(76, 201, 240, 0.28)', intensity = 1, className = '' }) => {
+  const prefersReduced = useReducedMotion();
+  const glowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = glowRef.current;
+    if (!el) return;
+    if (!isPlaying || prefersReduced) {
+      el.style.opacity = '0';
+      el.style.transform = 'scale(0.96)';
+      return;
+    }
+
+    return auroraEngine.subscribeAudioEnergy((frame) => {
+      const target = glowRef.current;
+      if (!target) return;
+      const energy = frame.isLiveSignal ? frame.beat : 0.18;
+      const opacity = Math.min(0.85, (0.14 + energy * 0.62) * intensity);
+      const scale = 0.98 + energy * 0.14;
+      target.style.opacity = opacity.toFixed(3);
+      target.style.transform = `scale(${scale.toFixed(3)})`;
+    });
+  }, [isPlaying, prefersReduced, intensity]);
+
+  return (
+    <div
+      ref={glowRef}
+      aria-hidden="true"
+      className={`pointer-events-none transition-[opacity,transform] duration-100 ease-out will-change-transform ${className}`}
+      style={{
+        opacity: 0,
+        background: `radial-gradient(circle, ${color} 0%, transparent 70%)`,
+      }}
+    />
+  );
+};
+
+/**
+ * Buttery 60/120fps GPU-composited iOS Apple Music MarqueeText with soft horizontal gradient edge fades.
  */
 export const MarqueeText: React.FC<{
   text: string;
@@ -198,13 +363,13 @@ export const MarqueeText: React.FC<{
   const prefersReduced = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
-  const [overflow, setOverflow] = useState(0);
+  const [shiftPx, setShiftPx] = useState(0);
 
   useEffect(() => {
     const check = () => {
       const cw = containerRef.current?.clientWidth || 0;
       const tw = measureRef.current?.scrollWidth || 0;
-      setOverflow(tw > cw + 6 && cw > 0 ? tw + 40 : 0);
+      setShiftPx(tw > cw + 6 && cw > 0 ? Math.ceil(tw + 48) : 0);
     };
     check();
     const ro = new ResizeObserver(check);
@@ -212,8 +377,8 @@ export const MarqueeText: React.FC<{
     return () => ro.disconnect();
   }, [text]);
 
-  const shouldScroll = overflow > 0 && !prefersReduced;
-  const duration = shouldScroll ? Math.max(6, overflow / 34) : 0;
+  const shouldScroll = shiftPx > 0 && !prefersReduced;
+  const durationSec = shouldScroll ? Math.max(7.2, shiftPx / 32 + 2.2) : 0;
 
   return (
     <div
@@ -222,8 +387,10 @@ export const MarqueeText: React.FC<{
       style={
         shouldScroll
           ? {
-              maskImage: 'linear-gradient(to right, transparent 0%, black 4%, black 92%, transparent 100%)',
-              WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 4%, black 92%, transparent 100%)',
+              maskImage:
+                'linear-gradient(to right, transparent 0%, black 16px, black calc(100% - 22px), transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to right, transparent 0%, black 16px, black calc(100% - 22px), transparent 100%)',
             }
           : undefined
       }
@@ -238,23 +405,21 @@ export const MarqueeText: React.FC<{
       </span>
 
       {shouldScroll ? (
-        <motion.div
-          key={`${text}_${overflow}`}
-          className="inline-flex items-center gap-10"
-          initial={{ x: 0 }}
-          animate={{ x: [0, 0, -overflow] }}
-          transition={{
-            duration: duration + 1.2,
-            times: [0, 1.2 / (duration + 1.2), 1],
-            ease: 'linear',
-            repeat: Infinity,
-          }}
+        <div
+          key={`${text}_${shiftPx}`}
+          className="aurora-marquee-track inline-flex items-center gap-12 pl-1"
+          style={
+            {
+              '--marquee-shift': shiftPx,
+              '--marquee-duration': `${durationSec.toFixed(2)}s`,
+            } as React.CSSProperties
+          }
         >
           <span className={className}>{text}</span>
           <span className={className} aria-hidden="true">
             {text}
           </span>
-        </motion.div>
+        </div>
       ) : (
         <span className={`block truncate ${className}`}>{text}</span>
       )}
@@ -545,6 +710,14 @@ export const AmbientMeshBackdrop: React.FC<{
           background: `radial-gradient(circle, ${palette.tertiary} 0%, transparent 70%)`,
           transition: 'background 0.85s ease',
         }}
+      />
+
+      {/* Layer 2B: Subtle real beat-reactive ambient pulse driven by WebAudio bass + RMS */}
+      <BeatReactiveGlow
+        isPlaying={isPlaying}
+        color={palette.primary}
+        intensity={0.55}
+        className="absolute inset-[10%] rounded-full blur-[110px]"
       />
 
       {/* Layer 3: Exact iOS Contrast Scrim for crisp white typography */}

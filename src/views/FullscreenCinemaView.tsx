@@ -36,6 +36,7 @@ import {
 import {
   AURORA_SPRINGS,
   AmbientMeshBackdrop,
+  LiveAudioVisualizerBars,
   MarqueeText,
   TactileBounceButton,
   TactileGlassButton,
@@ -108,7 +109,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   isPlaying,
   currentTime,
   duration,
-  streamBadge,
+  streamBadge: _streamBadge,
   playbackRate,
   effectTemplate,
   shuffleToast,
@@ -201,7 +202,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   const activeEffectLabel = useMemo(() => {
     if (effectTemplate !== 'original') {
       const found = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === effectTemplate);
-      if (found) return found.label.toUpperCase();
+      if (found) return found.label;
     }
     if (Math.abs(playbackRate - 1) > 0.02) {
       return `${playbackRate.toFixed(2)}×`;
@@ -514,8 +515,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               ? 'text-[#4CC9F0] bg-white/[0.12]'
               : 'text-white/[0.80] hover:text-white'
           }`}
-          title="Lirik Sinkron"
-          aria-label="Lirik Sinkron"
+          title="Lirik Lagu"
+          aria-label="Lirik Lagu"
         >
           <MessageSquareQuote className="w-[18px] h-[18px]" />
         </TactileBounceButton>
@@ -526,8 +527,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
             onOpenPoster();
           }}
           className="p-1.5 rounded-full text-white/[0.80] hover:text-white transition-colors"
-          title="Poster 3D & Story Studio"
-          aria-label="Poster 3D & Story Studio"
+          title="Buat Poster 3D"
+          aria-label="Buat Poster 3D"
         >
           <ImageIcon className="w-[18px] h-[18px]" />
         </TactileBounceButton>
@@ -550,8 +551,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
             onOpenAudioFX();
           }}
           className="p-1.5 rounded-full text-white/[0.80] hover:text-white transition-colors"
-          title="Efek Audio 8D / Slowed & EQ"
-          aria-label="Efek Audio 8D / Slowed & EQ"
+          title="Atur Suara & Efek"
+          aria-label="Atur Suara & Efek"
         >
           <Sliders className="w-[18px] h-[18px]" />
         </TactileBounceButton>
@@ -562,8 +563,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
           className={`p-1.5 rounded-full transition-colors ${
             isOffline ? 'text-[#4BE3AC]' : 'text-white/[0.80] hover:text-white'
           }`}
-          title={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
-          aria-label={isOffline ? 'Tersimpan Offline' : 'Unduh Offline'}
+          title={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
+          aria-label={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
         >
           {isDownloading ? (
             <Loader2 className="w-[18px] h-[18px] animate-spin text-[#4CC9F0]" />
@@ -629,17 +630,23 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               onClose();
               onOpenAudioFX();
             }}
-            className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl border border-white/[0.12] flex items-center gap-2 transition-colors"
-            title="Buka Efek Audio & Equalizer"
+            className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl border border-white/[0.12] flex items-center gap-2.5 transition-colors"
+            title="Atur Suara & Efek Audio"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#4CC9F0]" />
-            <span className="font-mono-num text-[11px] font-bold tracking-[0.06em] text-white/90">
-              {streamBadge}
+            <LiveAudioVisualizerBars
+              isPlaying={isPlaying}
+              barCount={4}
+              barWidth={2}
+              maxHeight={11}
+              tint="#4CC9F0"
+            />
+            <span className="font-display text-[12px] font-bold tracking-[-0.01em] text-white/92">
+              Aurora Music
             </span>
             {activeEffectLabel && (
               <>
                 <span className="text-white/30">•</span>
-                <span className="font-mono-num text-[10.5px] font-bold tracking-[0.05em] text-[#4BE3AC]">
+                <span className="text-[11px] font-semibold text-[#4BE3AC]">
                   {activeEffectLabel}
                 </span>
               </>
@@ -654,7 +661,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               className={`relative px-3 py-1 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
                 desktopLayout === 'split' ? 'text-black' : 'text-white/70 hover:text-white'
               }`}
-              title="Tata Letak Split Widescreen"
+              title="Tampilan Dua Kolom"
             >
               {desktopLayout === 'split' && (
                 <motion.span
@@ -664,7 +671,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                 />
               )}
               <Columns2 className="relative z-10 w-3.5 h-3.5" />
-              <span className="relative z-10">Split</span>
+              <span className="relative z-10">Dua Kolom</span>
             </button>
             <button
               type="button"
@@ -672,7 +679,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               className={`relative px-3 py-1 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
                 desktopLayout === 'focus' ? 'text-black' : 'text-white/70 hover:text-white'
               }`}
-              title="Tata Letak Fokus Tengah"
+              title="Tampilan Fokus Tengah"
             >
               {desktopLayout === 'focus' && (
                 <motion.span
@@ -770,8 +777,12 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                     );
                   })}
                 </div>
-                <span className="text-[11.5px] font-mono-num text-white/45">
-                  {lyrics?.isSynced ? 'Sinkron Aktif' : 'Mode Antrean'}
+                <span className="text-[11.5px] text-white/50">
+                  {lyrics?.isSynced
+                    ? 'Lirik Sinkron'
+                    : lyrics
+                      ? lyrics.source || 'Lirik YT Music'
+                      : 'Antrean Aktif'}
                 </span>
               </div>
 
@@ -811,7 +822,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.12]">
                 {(
                   [
-                    { id: 'cover', label: 'Cover' },
+                    { id: 'cover', label: 'Sampul' },
                     { id: 'lyrics', label: 'Lirik' },
                     { id: 'queue', label: 'Antrean' },
                     { id: 'chords', label: 'Chord' },

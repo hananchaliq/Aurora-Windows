@@ -3,7 +3,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { Readable } from 'stream';
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Tray } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { YTMusicAuthService } from './services/auth';
 import {
   fetchCollectionDetail,
@@ -20,9 +20,17 @@ import {
 import { clearStreamCache, resolveAudioStream } from './services/streamExtractor';
 import { fetchLyrics, fetchSponsorBlockSegments, translateLines } from './services/lyrics';
 import { fetchSpotifyPreview, matchSpotifySeedsToYTMusic } from './services/spotifyImport';
-import { OfflineStorageService } from './services/offline';
-import { ListenTogetherService } from './services/listenTogether';
 import {
+  clearSpotifyMatchCache,
+  resolveSpotifyTrackToYTMusic,
+  searchSpotifyCatalog,
+} from './services/spotifyCatalog';
+import { deflateRawBase64, inflateRawBase64 } from './services/cloudCodec';
+import { OfflineStorageService } from './services/offline';
+import { ListenTogetherService, parseAuroraDeepLink } from './services/listenTogether';
+import { checkForAppUpdate, isTrustedReleaseUrl } from './services/updateChecker';
+import {
+  exportLivePhotoBundle,
   exportLivePosterMotionMP4,
   exportPosterVideoWithMusic,
   savePosterPNG,
@@ -40,6 +48,8 @@ let tray: Tray | null = null;
 let proxyPort = 0;
 let isQuitting = false;
 let closeToTray = false;
+let pendingDeepLinkRoom: string | null = null;
+let rendererDeepLinkReady = false;
 const proxySecret = crypto.randomBytes(24).toString('hex');
 
 let authService: YTMusicAuthService;
@@ -450,7 +460,28 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    rendererDeepLinkReady = false;
   });
+}
+
+function handleDeepLinkUrl(rawUrl: string): boolean {
+  const parsed = parseAuroraDeepLink(rawUrl);
+  if (!parsed) return false;
+  restoreMainWindow();
+  if (mainWindow && rendererDeepLinkReady && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('sync:deepLink', parsed);
+  } else {
+    pendingDeepLinkRoom = parsed.roomCode;
+  }
+  return true;
+}
+
+function handleDeepLinkFromArgv(argv: string[]): void {
+  for (const arg of argv) {
+    if (typeof arg === 'string' && /^aurora-sync:\/\//i.test(arg.trim())) {
+      if (handleDeepLinkUrl(arg.trim())) break;
+    }
+  }
 }
 
 function restoreMainWindow() {
@@ -511,6 +542,20 @@ function registerIPC() {
       authService.getSession()
     )
   );
+  ipcMain.handle('cloud:deflateRaw', (_e, utf8Text: string) => deflateRawBase64(String(utf8Text || '')));
+  ipcMain.handle('cloud:inflateRaw', (_e, b64Text: string) => inflateRawBase64(String(b64Text || '')));
+
+  ipcMain.handle('app:checkUpdate', (_e, force?: boolean) =>
+    checkForAppUpdate(app.getVersion(), app.getPath('userData'), Boolean(force))
+  );
+  ipcMain.handle('app:openExternalRelease', async (_e, rawUrl: string) => {
+    const clean = String(rawUrl || '').trim();
+    if (!isTrustedReleaseUrl(clean)) {
+      return false;
+    }
+    await shell.openExternal(clean);
+    return true;
+  });
 
   ipcMain.handle('auth:summary', () => authService.getSummary());
   ipcMain.handle('auth:signIn', () => authService.openLoginWindow(mainWindow));
@@ -541,6 +586,7 @@ function registerIPC() {
   );
   ipcMain.handle('yt:clearCache', () => {
     clearStreamCache();
+    clearSpotifyMatchCache();
     streamTickets.clear();
     for (const ac of ramStreamInFlight.values()) ac.abort();
     ramStreamInFlight.clear();
@@ -593,9 +639,16 @@ function registerIPC() {
     };
   });
 
-  ipcMain.handle('lyrics:fetch', (_e, title: string, artist: string, dur: number) =>
-    fetchLyrics(String(title || ''), String(artist || ''), Number(dur) || 0)
-  );
+  ipcMain.handle('lyrics:fetch', (_e, title: string, artist: string, dur: number, videoId?: string) => {
+    const cleanVid = videoId ? isValidVideoId(videoId) ?? undefined : undefined;
+    return fetchLyrics(
+      String(title || ''),
+      String(artist || ''),
+      Number(dur) || 0,
+      cleanVid,
+      authService.getSession()
+    );
+  });
   ipcMain.handle('lyrics:translate', (_e, lines: string[], lang: 'id' | 'en') =>
     translateLines(Array.isArray(lines) ? lines : [], lang === 'en' ? 'en' : 'id')
   );
@@ -609,8 +662,28 @@ function registerIPC() {
   ipcMain.handle('spotify:match', (_e, seeds: any[]) =>
     matchSpotifySeedsToYTMusic(Array.isArray(seeds) ? seeds : [], authService.getSession())
   );
+  ipcMain.handle('spotify:search', (_e, query: string) => searchSpotifyCatalog(String(query || '')));
+  ipcMain.handle('spotify:resolveTrack', (_e, track: any) =>
+    resolveSpotifyTrackToYTMusic(
+      {
+        id: typeof track?.id === 'string' ? track.id : undefined,
+        spotifyId: typeof track?.spotifyId === 'string' ? track.spotifyId : undefined,
+        title: String(track?.title || ''),
+        artist: String(track?.artist || ''),
+        album: typeof track?.album === 'string' ? track.album : undefined,
+        durationSeconds: Number(track?.durationSeconds) || 0,
+        thumbnailURL: typeof track?.thumbnailURL === 'string' ? track.thumbnailURL : undefined,
+        isExplicit: Boolean(track?.isExplicit),
+      },
+      authService.getSession()
+    )
+  );
 
   ipcMain.handle('offline:list', () => offlineService.list());
+  ipcMain.handle('offline:storageStats', () => offlineService.getStorageStats());
+  ipcMain.handle('offline:setCacheLimit', (_e, limitMB: number) =>
+    offlineService.setMaxCacheMB(Number(limitMB))
+  );
   ipcMain.handle('offline:download', (_e, track: any, quality: any) => {
     if (!track || typeof track !== 'object' || !isValidVideoId(track.id)) {
       throw new Error('Metadata lagu offline tidak valid');
@@ -625,7 +698,20 @@ function registerIPC() {
   ipcMain.handle('sync:join', (_e, addr: string, code: string) =>
     listenTogether.joinRoom(String(addr || ''), String(code || ''))
   );
+  ipcMain.handle('sync:hostInternet', (_e, hostName?: string) =>
+    listenTogether.hostInternetRoom(hostName ? String(hostName) : undefined)
+  );
+  ipcMain.handle('sync:joinInternet', (_e, roomCodeOrUrl: string) =>
+    listenTogether.joinInternetRoom(String(roomCodeOrUrl || ''))
+  );
   ipcMain.handle('sync:leave', () => listenTogether.leave());
+  ipcMain.handle('sync:consumePendingDeepLink', () => {
+    rendererDeepLinkReady = true;
+    if (!pendingDeepLinkRoom) return null;
+    const roomCode = pendingDeepLinkRoom;
+    pendingDeepLinkRoom = null;
+    return { action: 'listen' as const, roomCode };
+  });
   ipcMain.handle('sync:broadcast', (_e, track: any, currentTime: number, isPlaying: boolean) =>
     listenTogether.broadcast(track, Number(currentTime) || 0, Boolean(isPlaying))
   );
@@ -656,6 +742,19 @@ function registerIPC() {
         : null,
     })
   );
+  ipcMain.handle('poster:exportLivePhotoBundle', (_e, params: any) =>
+    exportLivePhotoBundle({
+      frames: Array.isArray(params?.frames) ? params.frames : [],
+      keyFrameDataUrl: typeof params?.keyFrameDataUrl === 'string' ? params.keyFrameDataUrl : undefined,
+      fps: Number(params?.fps) || 24,
+      trackId: params?.trackId,
+      trackTitle: params?.trackTitle,
+      clipStartSeconds: params?.clipStartSeconds,
+      offlineAudioPath: params?.trackId
+        ? offlineService.getLocalPath(String(params.trackId))
+        : null,
+    })
+  );
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -663,8 +762,21 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  // Register custom deep-link protocol `aurora-sync://listen?room=AUR-XXXX`
+  if (process.defaultApp && process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient('aurora-sync', process.execPath, [path.resolve(process.argv[1])]);
+  } else {
+    app.setAsDefaultProtocolClient('aurora-sync');
+  }
+
+  app.on('second-instance', (_event, commandLine) => {
     restoreMainWindow();
+    handleDeepLinkFromArgv(commandLine);
+  });
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    handleDeepLinkUrl(url);
   });
 
   app.on('before-quit', () => {
@@ -682,6 +794,7 @@ if (!gotSingleInstanceLock) {
     );
     proxyPort = await startLocalAudioProxy();
     registerIPC();
+    handleDeepLinkFromArgv(process.argv);
     createWindow();
     setupTray();
 

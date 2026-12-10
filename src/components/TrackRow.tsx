@@ -13,6 +13,8 @@ import {
   MoreHorizontal,
   Plus,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Trash2,
 } from 'lucide-react';
 import {
@@ -35,6 +37,8 @@ interface TrackRowProps {
   isLiked: boolean;
   isOffline: boolean;
   isDownloading: boolean;
+  isResolving?: boolean;
+  sourceBadge?: 'spotify' | 'youtube';
   localPlaylists?: LocalPlaylist[];
   onPlay: () => void;
   onToggleLike: () => void;
@@ -44,6 +48,10 @@ interface TrackRowProps {
   onAddToPlaylist?: (playlistId: string) => void;
   onCreatePlaylistWithTrack?: () => void;
   onRemoveFromPlaylist?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   onOpenPoster: () => void;
 }
 
@@ -55,6 +63,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   isLiked,
   isOffline,
   isDownloading,
+  isResolving = false,
+  sourceBadge,
   localPlaylists = [],
   onPlay,
   onToggleLike,
@@ -64,6 +74,10 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   onAddToPlaylist,
   onCreatePlaylistWithTrack,
   onRemoveFromPlaylist,
+  onMoveUp,
+  onMoveDown,
+  canMoveUp = false,
+  canMoveDown = false,
   onOpenPoster,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -126,7 +140,9 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         }`}
         aria-label={`Putar ${track.title}`}
       >
-        {isCurrent ? (
+        {isResolving ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1DB954]" />
+        ) : isCurrent ? (
           <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.4} maxHeight={13} />
         ) : (
           <>
@@ -166,6 +182,11 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         </div>
         <div className="flex items-center gap-1.5 text-[12px] text-white/65 truncate mt-0.5">
           {isOffline && <Check className="w-3 h-3 text-[#47ebad] shrink-0" />}
+          {sourceBadge === 'spotify' && (
+            <span className="shrink-0 px-1.5 py-[1px] rounded-full bg-[#1DB954]/15 border border-[#1DB954]/35 text-[9.5px] font-semibold text-[#1ed760] tracking-tight">
+              Spotify
+            </span>
+          )}
           <span className="truncate">{track.artist}</span>
         </div>
       </button>
@@ -231,6 +252,33 @@ export const TrackRow: React.FC<TrackRowProps> = ({
             <Download className="w-3.5 h-3.5" />
           )}
         </TactileBounceButton>
+
+        {(onMoveUp || onMoveDown) && (
+          <div className="flex items-center gap-0.5 mr-0.5">
+            {onMoveUp && (
+              <TactileBounceButton
+                onClick={onMoveUp}
+                disabled={!canMoveUp}
+                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
+                title="Pindah ke Atas"
+                aria-label="Pindah ke Atas"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </TactileBounceButton>
+            )}
+            {onMoveDown && (
+              <TactileBounceButton
+                onClick={onMoveDown}
+                disabled={!canMoveDown}
+                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
+                title="Pindah ke Bawah"
+                aria-label="Pindah ke Bawah"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </TactileBounceButton>
+            )}
+          </div>
+        )}
 
         {onRemoveFromPlaylist && (
           <TactileBounceButton
@@ -367,7 +415,34 @@ export const TrackRow: React.FC<TrackRowProps> = ({
                     </div>
                   )}
 
-                  {onRemoveFromPlaylist && (
+                  {(onMoveUp || onMoveDown) && (
+          <div className="flex items-center gap-0.5 mr-0.5">
+            {onMoveUp && (
+              <TactileBounceButton
+                onClick={onMoveUp}
+                disabled={!canMoveUp}
+                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
+                title="Pindah ke Atas"
+                aria-label="Pindah ke Atas"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </TactileBounceButton>
+            )}
+            {onMoveDown && (
+              <TactileBounceButton
+                onClick={onMoveDown}
+                disabled={!canMoveDown}
+                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
+                title="Pindah ke Bawah"
+                aria-label="Pindah ke Bawah"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </TactileBounceButton>
+            )}
+          </div>
+        )}
+
+        {onRemoveFromPlaylist && (
                     <div className="mt-0.5 pt-0.5 border-t border-white/[0.06]">
                       <button
                         type="button"
