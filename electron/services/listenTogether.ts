@@ -40,10 +40,100 @@ function validateHostPort(input: string): string | null {
   return cleaned;
 }
 
+const VIRTUAL_ADAPTER_RE =
+  /(vethernet|wsl|hyper-v|docker|virtualbox|vbox|vmware|zerotier|tailscale|vpn|loopback)/i;
+
+function scoreLanAddress(address: string): number {
+  if (address.startsWith('192.168.')) return 1;
+  if (address.startsWith('10.')) return 2;
+  const m172 = /^172\.(\d+)\./.exec(address);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return 3;
+  }
+  if (address.startsWith('169.254.')) return 9; // APIPA link-local
+  return 4;
+}
+
+export function selectPreferredLocalIPv4(
+  nets: NodeJS.Dict<os.NetworkInterfaceInfo[]>
+): string {
+  const physicalCandidates: Array<{ address: string; score: number }> = [];
+  const fallbackCandidates: Array<{ address: string; score: number }> = [];
+
+  for (const [ifaceName, entries] of Object.entries(nets)) {
+    const isVirtual = VIRTUAL_ADAPTER_RE.test(ifaceName);
+    for (const info of entries || []) {
+      const isIPv4 = info.family === 'IPv4' || (info.family as unknown) === 4;
+      if (!isIPv4 || info.internal || !info.address) continue;
+      const candidate = { address: info.address, score: scoreLanAddress(info.address) };
+      if (isVirtual) {
+        fallbackCandidates.push(candidate);
+      } else {
+        physicalCandidates.push(candidate);
+      }
+    }
+  }
+
+  physicalCandidates.sort((a, b) => a.score - b.score);
+  if (physicalCandidates.length > 0) return physicalCandidates[0].address;
+
+  fallbackCandidates.sort((a, b) => a.score - b.score);
+  if (fallbackCandidates.length > 0) return fallbackCandidates[0].address;
+
+  return '127.0.0.1';
+}
+
+export class JoinRateLimiter {
+  private readonly maxAttempts: number;
+  private readonly windowMs: number;
+  private readonly failures = new Map<string, number[]>();
+
+  constructor(maxAttempts = 5, windowMs = 60_000) {
+    this.maxAttempts = maxAttempts;
+    this.windowMs = windowMs;
+  }
+
+  private pruneIp(ip: string, now: number): number[] {
+    const cutoff = now - this.windowMs;
+    const recent = (this.failures.get(ip) || []).filter((ts) => ts > cutoff);
+    if (recent.length === 0) {
+      this.failures.delete(ip);
+    } else {
+      this.failures.set(ip, recent);
+    }
+    return recent;
+  }
+
+  isBlocked(ip: string, now = Date.now()): boolean {
+    return this.pruneIp(ip, now).length >= this.maxAttempts;
+  }
+
+  recordFailure(ip: string, now = Date.now()): boolean {
+    const recent = this.pruneIp(ip, now);
+    const updated = [...recent, now];
+    this.failures.set(ip, updated);
+    if (this.failures.size > 256) {
+      const oldestKey = this.failures.keys().next().value;
+      if (oldestKey && oldestKey !== ip) this.failures.delete(oldestKey);
+    }
+    return updated.length >= this.maxAttempts;
+  }
+
+  clearIp(ip: string): void {
+    this.failures.delete(ip);
+  }
+
+  reset(): void {
+    this.failures.clear();
+  }
+}
+
 export class ListenTogetherService {
   private wss: WebSocketServer | null = null;
   private client: WebSocket | null = null;
   private authedPeers = new Set<WebSocket>();
+  private joinRateLimiter = new JoinRateLimiter(5, 60_000);
   private lastBroadcastPayload: string | null = null;
   private state = {
     isActive: false,
@@ -73,13 +163,7 @@ export class ListenTogetherService {
   }
 
   private localIPv4(): string {
-    const nets = os.networkInterfaces();
-    for (const iface of Object.values(nets)) {
-      for (const info of iface || []) {
-        if (info.family === 'IPv4' && !info.internal) return info.address;
-      }
-    }
-    return '127.0.0.1';
+    return selectPreferredLocalIPv4(os.networkInterfaces());
   }
 
   hostRoom(port = 41729) {
@@ -111,7 +195,13 @@ export class ListenTogetherService {
         this.emit();
       });
 
-      server.on('connection', (ws) => {
+      server.on('connection', (ws, req) => {
+        const remoteIp = req?.socket?.remoteAddress || 'unknown';
+        if (this.joinRateLimiter.isBlocked(remoteIp)) {
+          ws.close(4029, 'Terlalu banyak percobaan gagal');
+          return;
+        }
+
         let authenticated = false;
         const authTimeout = setTimeout(() => {
           if (!authenticated) ws.close(4001, 'Auth timeout');
@@ -121,12 +211,17 @@ export class ListenTogetherService {
           try {
             const msg = JSON.parse(String(raw)) as Record<string, unknown>;
             if (!authenticated) {
+              if (this.joinRateLimiter.isBlocked(remoteIp)) {
+                ws.close(4029, 'Terlalu banyak percobaan gagal');
+                return;
+              }
               if (
                 msg.type === 'join' &&
                 typeof msg.roomCode === 'string' &&
                 msg.roomCode.trim().toUpperCase() === this.state.roomCode
               ) {
                 authenticated = true;
+                this.joinRateLimiter.clearIp(remoteIp);
                 clearTimeout(authTimeout);
                 this.authedPeers.add(ws);
                 this.state.peersCount = 1 + this.authedPeers.size;
@@ -136,11 +231,17 @@ export class ListenTogetherService {
                   ws.send(this.lastBroadcastPayload);
                 }
               } else {
-                ws.close(4003, 'Kode ruang salah');
+                const blocked = this.joinRateLimiter.recordFailure(remoteIp);
+                ws.close(blocked ? 4029 : 4003, blocked ? 'Terlalu banyak percobaan gagal' : 'Kode ruang salah');
               }
             }
           } catch {
-            ws.close(4000, 'Invalid JSON');
+            if (!authenticated) {
+              const blocked = this.joinRateLimiter.recordFailure(remoteIp);
+              ws.close(blocked ? 4029 : 4000, blocked ? 'Terlalu banyak percobaan gagal' : 'Invalid JSON');
+            } else {
+              ws.close(4000, 'Invalid JSON');
+            }
           }
         });
 
@@ -273,6 +374,7 @@ export class ListenTogetherService {
 
   leave() {
     this.lastBroadcastPayload = null;
+    this.joinRateLimiter.reset();
     for (const p of this.authedPeers) {
       try {
         p.close();

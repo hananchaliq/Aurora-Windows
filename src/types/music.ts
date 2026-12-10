@@ -385,7 +385,6 @@ export interface ListenRoomState {
 
 export interface ResolvedStreamInfo {
   streamUrl: string;
-  directUrl: string;
   durationSeconds?: number;
   bitrate: number;
   badge: string;

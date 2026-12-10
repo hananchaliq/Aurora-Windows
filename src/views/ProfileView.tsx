@@ -18,6 +18,7 @@ import {
 import {
   type AppView,
   type CloudSyncState,
+  type LocalPlaylist,
   type PlayHistoryEntry,
   type Track,
   type TrackPlayStat,
@@ -49,6 +50,7 @@ interface ProfileViewProps {
   likedIds: Set<string>;
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
+  localPlaylists: LocalPlaylist[];
   onNavigate: (view: AppView) => void;
   onOpenSyncPanel: () => void;
   onToggleAutoCloudSync: (enabled: boolean) => void;
@@ -59,6 +61,9 @@ interface ProfileViewProps {
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
   onAddNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  onAddToPlaylist: (playlistId: string, track: Track) => void;
+  onCreatePlaylistWithTrack: (track: Track) => void;
   onOpenPoster: (track: Track) => void;
 }
 
@@ -80,6 +85,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   likedIds,
   offlineIds,
   downloadingIds,
+  localPlaylists,
   onNavigate,
   onOpenSyncPanel,
   onToggleAutoCloudSync,
@@ -90,6 +96,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onToggleLike,
   onDownload,
   onAddNext,
+  onAddToQueue,
+  onAddToPlaylist,
+  onCreatePlaylistWithTrack,
   onOpenPoster,
 }) => {
   const syncSubtitle = useMemo(() => {
@@ -159,6 +168,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onToggleLike={() => onToggleLike(track)}
                 onDownload={() => onDownload(track)}
                 onAddNext={() => onAddNext(track)}
+                onAddToQueue={() => onAddToQueue(track)}
+                localPlaylists={localPlaylists}
+                onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+                onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
                 onOpenPoster={() => onOpenPoster(track)}
               />
             ))
@@ -227,6 +240,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onToggleLike={() => onToggleLike(stat.track)}
                   onDownload={() => onDownload(stat.track)}
                   onAddNext={() => onAddNext(stat.track)}
+                  onAddToQueue={() => onAddToQueue(stat.track)}
+                  localPlaylists={localPlaylists}
+                  onAddToPlaylist={(plId) => onAddToPlaylist(plId, stat.track)}
+                  onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(stat.track)}
                   onOpenPoster={() => onOpenPoster(stat.track)}
                 />
               ))}

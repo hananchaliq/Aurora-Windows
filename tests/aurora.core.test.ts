@@ -1,3 +1,6 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, it, expect } from 'vitest';
 import {
   curateNextTracks,
@@ -14,6 +17,7 @@ import {
 import { buildTrackLyrics, findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
 import { evaluateLyricsCandidate, isInstrumentalTrackTitle } from '../electron/services/lyrics';
 import {
+  applyPlaylistDeletionTombstones,
   buildCloudSyncPayload,
   computeStreakFromDayKeys,
   decodeCloudSyncBlob,
@@ -21,7 +25,25 @@ import {
   mergeCloudSyncState,
 } from '../src/core/cloudSync';
 import { buildDefaultDepthPlacements } from '../src/core/depthPosterRenderer';
+import { formatIndonesianLockscreenDateTime } from '../src/core/legacyPosterRenderer';
+import { buildMediaPositionState } from '../src/core/mediaSessionUtils';
 import { normalizeFragmentedMP4Buffer } from '../electron/services/mp4Normalizer';
+import { findFfmpegBinary, resolveUnpackedAsarPath } from '../electron/services/ffmpegResolver';
+import {
+  STREAM_TICKET_TTL_MS,
+  evictExpiredStreamTickets,
+  loadWindowPrefs,
+  resolveAllowedCorsOrigin,
+  saveWindowPrefs,
+} from '../electron/services/securityUtils';
+import {
+  buildAllowedCookieHeader,
+  filterAllowedYTMusicCookies,
+} from '../electron/services/ytmusic';
+import {
+  JoinRateLimiter,
+  selectPreferredLocalIPv4,
+} from '../electron/services/listenTogether';
 import {
   AUDIO_EFFECT_TEMPLATES,
   EQ_PRESETS,
@@ -63,7 +85,7 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
   return moov;
 }
 
-describe('Aurora Windows v1.3.0 Core Engine Tests', () => {
+describe('Aurora Windows v1.4.0 Core Engine Tests', () => {
   it('provides 12 Auralys audio effect templates including 8D Audio and Slowed + Reverb', () => {
     expect(AUDIO_EFFECT_TEMPLATES.length).toBeGreaterThanOrEqual(12);
     const eightD = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'audio8d');
@@ -283,5 +305,224 @@ describe('Aurora Windows v1.3.0 Core Engine Tests', () => {
   it('formats durations cleanly', () => {
     expect(formatDuration(247)).toBe('4:07');
     expect(formatDuration(0)).toBe('0:00');
+  });
+
+  it('resolves bundled ffmpeg-static from app.asar.unpacked first and falls back cleanly', () => {
+    expect(
+      resolveUnpackedAsarPath('C:\\Program Files\\Aurora\\resources\\app.asar\\node_modules\\ffmpeg-static\\ffmpeg.exe')
+    ).toBe('C:\\Program Files\\Aurora\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe');
+
+    expect(
+      resolveUnpackedAsarPath('C:\\Aurora\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe')
+    ).toBe('C:\\Aurora\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe');
+
+    const unpackedPath = 'C:\\Aurora\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe';
+    expect(
+      findFfmpegBinary({
+        getBundledPath: () => 'C:\\Aurora\\resources\\app.asar\\node_modules\\ffmpeg-static\\ffmpeg.exe',
+        existsSync: (p) => p === unpackedPath,
+        envPath: 'C:\\Tools',
+        platform: 'win32',
+      })
+    ).toBe(unpackedPath);
+
+    // Fallback to PATH when bundled binary is unavailable
+    expect(
+      findFfmpegBinary({
+        getBundledPath: () => null,
+        existsSync: (p) => p === 'D:\\Bin\\ffmpeg.exe',
+        envPath: 'C:\\Windows;D:\\Bin',
+        platform: 'win32',
+      })
+    ).toBe('D:\\Bin\\ffmpeg.exe');
+
+    // Fallback to well-known directories, then command name
+    expect(
+      findFfmpegBinary({
+        getBundledPath: () => null,
+        existsSync: (p) => p === 'C:\\ffmpeg\\bin\\ffmpeg.exe',
+        envPath: '',
+        platform: 'win32',
+      })
+    ).toBe('C:\\ffmpeg\\bin\\ffmpeg.exe');
+
+    expect(
+      findFfmpegBinary({
+        getBundledPath: () => null,
+        existsSync: () => false,
+        envPath: '',
+        platform: 'win32',
+      })
+    ).toBe('ffmpeg');
+  });
+
+  it('enforces strict local proxy CORS allowlist and 3.5h stream ticket TTL eviction', () => {
+    expect(resolveAllowedCorsOrigin(undefined)).toBeNull();
+    expect(resolveAllowedCorsOrigin('')).toBeNull();
+    expect(resolveAllowedCorsOrigin('https://evil.example')).toBeNull();
+    expect(resolveAllowedCorsOrigin('http://localhost.evil.example')).toBeNull();
+    expect(resolveAllowedCorsOrigin('http://127.0.0.1:99999')).toBeNull();
+    expect(resolveAllowedCorsOrigin('file://')).toBe('file://');
+    expect(resolveAllowedCorsOrigin('file:///C:/app/index.html')).toBe('file:///C:/app/index.html');
+    expect(resolveAllowedCorsOrigin('null')).toBe('null');
+    expect(resolveAllowedCorsOrigin('http://localhost:5179')).toBe('http://localhost:5179');
+    expect(resolveAllowedCorsOrigin('http://127.0.0.1:41729')).toBe('http://127.0.0.1:41729');
+
+    const now = 1_700_000_000_000;
+    const tickets = new Map<string, { createdAt: number }>([
+      ['expired_1', { createdAt: now - STREAM_TICKET_TTL_MS - 1000 }],
+      ['fresh_1', { createdAt: now - 60_000 }],
+    ]);
+    const cleaned: string[] = [];
+    const evicted = evictExpiredStreamTickets(tickets, (id) => cleaned.push(id), now);
+    expect(evicted).toEqual(['expired_1']);
+    expect(cleaned).toEqual(['expired_1']);
+    expect(tickets.has('expired_1')).toBe(false);
+    expect(tickets.has('fresh_1')).toBe(true);
+  });
+
+  it('persists Close-to-Tray preference cleanly in window-prefs.json', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aurora-prefs-test-'));
+    try {
+      expect(loadWindowPrefs(tmp).closeToTray).toBe(false);
+      saveWindowPrefs(tmp, { closeToTray: true });
+      expect(loadWindowPrefs(tmp).closeToTray).toBe(true);
+      saveWindowPrefs(tmp, { closeToTray: false });
+      expect(loadWindowPrefs(tmp).closeToTray).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards only allowlisted YouTube Music auth cookies and strips unrelated Google cookies', () => {
+    const rawCookies: Record<string, string> = {
+      SAPISID: 'sapi_token_123',
+      '__Secure-3PAPISID': 'sec_3p_456',
+      LOGIN_INFO: 'login_789',
+      NID: 'google_ads_cookie',
+      AEC: 'tracking_cookie',
+      _ga: 'analytics_id',
+      YSC: 'valid_ysc',
+      PREF: 'bad\r\ninjection',
+    };
+    const filtered = filterAllowedYTMusicCookies(rawCookies);
+    expect(filtered.SAPISID).toBe('sapi_token_123');
+    expect(filtered['__Secure-3PAPISID']).toBe('sec_3p_456');
+    expect(filtered.LOGIN_INFO).toBe('login_789');
+    expect(filtered.YSC).toBe('valid_ysc');
+    expect(filtered.NID).toBeUndefined();
+    expect(filtered.AEC).toBeUndefined();
+    expect(filtered._ga).toBeUndefined();
+    expect(filtered.PREF).toBeUndefined();
+
+    const header = buildAllowedCookieHeader(rawCookies);
+    expect(header).toContain('SAPISID=sapi_token_123');
+    expect(header).not.toContain('NID=');
+    expect(header).not.toContain('_ga=');
+  });
+
+  it('skips virtual adapters in Listen Together LAN IP detection and rate-limits join brute force', () => {
+    const mockNets: NodeJS.Dict<os.NetworkInterfaceInfo[]> = {
+      'vEthernet (WSL)': [
+        { address: '172.24.0.1', netmask: '255.255.240.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '172.24.0.1/20' },
+      ],
+      Tailscale: [
+        { address: '100.64.12.8', netmask: '255.255.255.255', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '100.64.12.8/32' },
+      ],
+      'Docker Desktop': [
+        { address: '192.168.65.1', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '192.168.65.1/24' },
+      ],
+      'Wi-Fi': [
+        { address: '192.168.1.42', netmask: '255.255.255.0', family: 'IPv4', mac: 'aa:bb:cc:dd:ee:ff', internal: false, cidr: '192.168.1.42/24' },
+      ],
+    };
+    expect(selectPreferredLocalIPv4(mockNets)).toBe('192.168.1.42');
+
+    const limiter = new JoinRateLimiter(5, 60_000);
+    const t0 = 1_000_000;
+    for (let i = 0; i < 4; i++) {
+      expect(limiter.recordFailure('192.168.1.99', t0 + i * 1000)).toBe(false);
+      expect(limiter.isBlocked('192.168.1.99', t0 + i * 1000)).toBe(false);
+    }
+    // 5th failure within 60s blocks the IP
+    expect(limiter.recordFailure('192.168.1.99', t0 + 4000)).toBe(true);
+    expect(limiter.isBlocked('192.168.1.99', t0 + 5000)).toBe(true);
+    // Different IP remains unaffected
+    expect(limiter.isBlocked('192.168.1.50', t0 + 5000)).toBe(false);
+    // Window expires cleanly after 60s
+    expect(limiter.isBlocked('192.168.1.99', t0 + 65_000)).toBe(false);
+  });
+
+  it('guards MediaSession position state invariants and formats real Indonesian lockscreen date/time', () => {
+    expect(buildMediaPositionState(12, 0, 1)).toBeNull();
+    expect(buildMediaPositionState(12, Number.NaN, 1)).toBeNull();
+    expect(buildMediaPositionState(12, 200, 0)).toBeNull();
+    expect(buildMediaPositionState(250, 200, 1.0)).toEqual({
+      duration: 200,
+      playbackRate: 1.0,
+      position: 200,
+    });
+    expect(buildMediaPositionState(-5, 180, 0.87)).toEqual({
+      duration: 180,
+      playbackRate: 0.87,
+      position: 0,
+    });
+
+    const sampleDate = new Date(2026, 7, 17, 9, 5); // Senin, 17 Agustus 2026 09:05
+    expect(formatIndonesianLockscreenDateTime(sampleDate)).toEqual({
+      dateLabel: 'Senin, 17 Agustus',
+      timeLabel: '09:05',
+    });
+  });
+
+  it('prevents removed playlist tracks and deleted playlists from resurrecting during cloud sync merge', () => {
+    const trackA = makeTrack('trackA', 'Lagu A', 'Artis A', 200);
+    const trackB = makeTrack('trackB', 'Lagu B', 'Artis B', 210);
+    const trackC = makeTrack('trackC', 'Lagu C', 'Artis C', 195);
+
+    // Older remote vault still has trackB inside pl1 AND still has deleted playlist pl_del
+    const olderRemote = buildCloudSyncPayload({
+      activeDayKeys: ['2026-12-09'],
+      totalSeconds: 600,
+      statsById: {},
+      localPlaylists: [
+        { id: 'pl1', title: 'Focus Mix', tracks: [trackA, trackB, trackC], isSyncedWithYTMusic: true, createdAt: 100 },
+        { id: 'pl_del', title: 'Old Playlist', tracks: [trackB], isSyncedWithYTMusic: true, createdAt: 90 },
+      ],
+    });
+    const decodedRemote = decodeCloudSyncBlob(encodeCloudSyncBlob(olderRemote));
+    expect(decodedRemote).not.toBeNull();
+
+    // Local state after user removed trackB from pl1 and deleted pl_del
+    const localAfterRemoval = {
+      activeDayKeys: ['2026-12-09'],
+      totalSeconds: 600,
+      statsById: {},
+      localPlaylists: [
+        { id: 'pl1', title: 'Focus Mix', tracks: [trackA], isSyncedWithYTMusic: true, createdAt: 100 },
+      ],
+    };
+
+    const tombstones = {
+      deletedPlaylistIds: new Set(['pl_del']),
+      removedPlaylistTracks: new Map([['pl1', new Set(['trackB'])]]),
+    };
+
+    const sanitized = applyPlaylistDeletionTombstones(decodedRemote!, tombstones);
+    const merged = mergeCloudSyncState(localAfterRemoval, sanitized);
+
+    // pl_del must NOT be resurrected
+    expect(merged.localPlaylists.some((p) => p.id === 'pl_del')).toBe(false);
+    // pl1 keeps trackA and merges non-removed remote trackC, while trackB stays removed
+    const pl1 = merged.localPlaylists.find((p) => p.id === 'pl1');
+    expect(pl1?.tracks.map((t) => t.id)).toEqual(['trackA', 'trackC']);
+    expect(pl1?.tracks.some((t) => t.id === 'trackB')).toBe(false);
+
+    // Wire format remains standard AURORA_SYNC_V1: backward compatible with iOS & Android
+    const nextBlob = encodeCloudSyncBlob(buildCloudSyncPayload(merged));
+    expect(nextBlob.startsWith('AURORA_SYNC_V1:')).toBe(true);
+    const decodedNext = decodeCloudSyncBlob(nextBlob);
+    expect(decodedNext?.playlists.map((p) => p.id)).toEqual(['pl1']);
+    expect(decodedNext?.playlists[0]?.tracks.map((t) => t.id)).toEqual(['trackA', 'trackC']);
   });
 });

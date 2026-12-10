@@ -61,6 +61,46 @@ export const INNERTUBE_PROFILES: Record<string, InnerTubeProfile> = {
   },
 };
 
+export const ALLOWED_YTMUSIC_COOKIES = new Set<string>([
+  'SAPISID',
+  '__Secure-3PAPISID',
+  '__Secure-1PAPISID',
+  'SID',
+  'HSID',
+  'SSID',
+  'APISID',
+  '__Secure-1PSID',
+  '__Secure-3PSID',
+  '__Secure-1PSIDTS',
+  '__Secure-3PSIDTS',
+  'LOGIN_INFO',
+  'PREF',
+  'VISITOR_INFO1_LIVE',
+  'YSC',
+  'SOCS',
+]);
+
+export function filterAllowedYTMusicCookies(cookies: Record<string, string>): Record<string, string> {
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(cookies)) {
+    if (
+      ALLOWED_YTMUSIC_COOKIES.has(key) &&
+      typeof value === 'string' &&
+      value.length > 0 &&
+      !/[\r\n;]/.test(value)
+    ) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
+
+export function buildAllowedCookieHeader(cookies: Record<string, string>): string {
+  return Object.entries(filterAllowedYTMusicCookies(cookies))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
 export function createSAPISIDHash(
   sapisid: string,
   origin = 'https://music.youtube.com',
@@ -150,14 +190,19 @@ export async function innerTubePost(
   if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
 
   if (session?.cookies) {
-    const sapisid = session.cookies.SAPISID || session.cookies['__Secure-3PAPISID'];
+    const allowedCookies = filterAllowedYTMusicCookies(session.cookies);
+    const sapisid =
+      allowedCookies.SAPISID ||
+      allowedCookies['__Secure-3PAPISID'] ||
+      allowedCookies['__Secure-1PAPISID'];
     if (sapisid) {
       headers.Authorization = createSAPISIDHash(sapisid, profile.host);
       headers['X-Origin'] = profile.host;
       headers['X-Goog-AuthUser'] = '0';
-      headers.Cookie = Object.entries(session.cookies)
-        .map(([k, v]) => `${k}=${v}`)
-        .join('; ');
+      const cookieHeader = buildAllowedCookieHeader(allowedCookies);
+      if (cookieHeader) {
+        headers.Cookie = cookieHeader;
+      }
     }
   }
 

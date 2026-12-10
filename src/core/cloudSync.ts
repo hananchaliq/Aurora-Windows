@@ -43,6 +43,46 @@ export interface LocalSyncableState {
   localPlaylists: LocalPlaylist[];
 }
 
+export interface PlaylistDeletionTombstones {
+  deletedPlaylistIds: ReadonlySet<string>;
+  removedPlaylistTracks: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+export function applyPlaylistDeletionTombstones(
+  remote: AuroraCloudSyncV1,
+  tombstones?: PlaylistDeletionTombstones
+): AuroraCloudSyncV1 {
+  if (
+    !tombstones ||
+    (tombstones.deletedPlaylistIds.size === 0 && tombstones.removedPlaylistTracks.size === 0)
+  ) {
+    return remote;
+  }
+
+  const filteredPlaylists: CloudPlaylistCompact[] = [];
+  for (const rpl of remote.playlists) {
+    if (!rpl || typeof rpl !== 'object' || typeof rpl.id !== 'string') continue;
+    const plId = rpl.id.trim();
+    if (tombstones.deletedPlaylistIds.has(plId)) continue;
+    const removedTrackIds = tombstones.removedPlaylistTracks.get(plId);
+    if (!removedTrackIds || removedTrackIds.size === 0) {
+      filteredPlaylists.push(rpl);
+    } else {
+      filteredPlaylists.push({
+        ...rpl,
+        tracks: (Array.isArray(rpl.tracks) ? rpl.tracks : []).filter(
+          (t) => !t || typeof t.id !== 'string' || !removedTrackIds.has(t.id.trim())
+        ),
+      });
+    }
+  }
+
+  return {
+    ...remote,
+    playlists: filteredPlaylists,
+  };
+}
+
 function toBase64Utf8(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let binary = '';
@@ -247,17 +287,19 @@ export function decodeCloudSyncBlob(rawDescription: string): AuroraCloudSyncV1 |
  */
 export function mergeCloudSyncState(
   local: LocalSyncableState,
-  remote: AuroraCloudSyncV1
+  remote: AuroraCloudSyncV1,
+  tombstones?: PlaylistDeletionTombstones
 ): LocalSyncableState {
+  const effectiveRemote = applyPlaylistDeletionTombstones(remote, tombstones);
   const mergedDays = Array.from(
-    new Set([...local.activeDayKeys.filter(isValidDayKey), ...remote.activeDayKeys.filter(isValidDayKey)])
+    new Set([...local.activeDayKeys.filter(isValidDayKey), ...effectiveRemote.activeDayKeys.filter(isValidDayKey)])
   )
     .sort()
     .slice(-180);
 
   const mergedTotalSeconds = Math.max(
     safeFiniteNonNeg(local.totalSeconds, 0),
-    safeFiniteNonNeg(remote.totalSeconds, 0)
+    safeFiniteNonNeg(effectiveRemote.totalSeconds, 0)
   );
 
   const statsMap = new Map<string, TrackPlayStat>();
@@ -267,12 +309,12 @@ export function mergeCloudSyncState(
     }
   }
 
-  for (const rt of remote.topTracks) {
+  for (const rt of effectiveRemote.topTracks) {
     const expanded = expandTrack(rt);
     if (!expanded) continue;
     const playCount = Math.max(1, Math.round(safeFiniteNonNeg((rt as CloudStatCompact).c, 1)));
     const secs = safeFiniteNonNeg((rt as CloudStatCompact).s, 0);
-    const lp = safeFiniteNonNeg((rt as CloudStatCompact).lp, remote.updatedAt || Date.now());
+    const lp = safeFiniteNonNeg((rt as CloudStatCompact).lp, effectiveRemote.updatedAt || Date.now());
     const existing = statsMap.get(expanded.id);
     if (!existing) {
       statsMap.set(expanded.id, {
@@ -300,7 +342,7 @@ export function mergeCloudSyncState(
   for (const pl of local.localPlaylists) {
     if (pl?.id) playlistMap.set(pl.id, pl);
   }
-  for (const rpl of remote.playlists) {
+  for (const rpl of effectiveRemote.playlists) {
     if (!rpl || typeof rpl !== 'object' || typeof rpl.id !== 'string') continue;
     const plId = rpl.id.trim();
     if (!SAFE_PLAYLIST_ID_RE.test(plId) || FORBIDDEN_KEYS.has(plId)) continue;

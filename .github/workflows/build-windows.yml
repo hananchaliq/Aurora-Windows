@@ -1,4 +1,4 @@
-name: Build Aurora-Windows v1.3.0
+name: Build Aurora-Windows v1.4.0
 
 on:
   push:
@@ -41,14 +41,14 @@ jobs:
       - name: Upload Aurora-Windows Portable EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Windows-v1.3.0-Portable
+          name: Aurora-Windows-v1.4.0-Portable
           path: release/Aurora-Windows-*-Portable.exe
 
       - name: Attach Portable EXE to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
-          name: Aurora Windows v1.3.0
-          files: release/Aurora-Windows-1.3.0-Portable.exe
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          name: Aurora Windows ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          files: release/Aurora-Windows-*-Portable.exe
           generate_release_notes: true

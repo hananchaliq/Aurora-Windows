@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { BrowserWindow, safeStorage, session } from 'electron';
-import { YTMusicCookieSession } from './ytmusic';
+import { ALLOWED_YTMUSIC_COOKIES, YTMusicCookieSession } from './ytmusic';
 
 const LOGIN_PARTITION = 'persist:aurora-ytmusic';
 const ALLOWED_LOGIN_HOSTS = [
@@ -144,7 +144,7 @@ export class YTMusicAuthService {
           const allCookies = await loginWin.webContents.session.cookies.get({});
           const ytCookies: Record<string, string> = {};
           for (const c of allCookies) {
-            if (isTrustedCookieDomain(c.domain)) {
+            if (isTrustedCookieDomain(c.domain) && ALLOWED_YTMUSIC_COOKIES.has(c.name)) {
               ytCookies[c.name] = c.value;
             }
           }

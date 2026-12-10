@@ -27,10 +27,19 @@ import {
   exportPosterVideoWithMusic,
   savePosterPNG,
 } from './services/posterExport';
+import {
+  evictExpiredStreamTickets,
+  isStreamTicketExpired,
+  loadWindowPrefs,
+  resolveAllowedCorsOrigin,
+  saveWindowPrefs,
+} from './services/securityUtils';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let proxyPort = 0;
+let isQuitting = false;
+let closeToTray = false;
 const proxySecret = crypto.randomBytes(24).toString('hex');
 
 let authService: YTMusicAuthService;
@@ -55,6 +64,16 @@ const ramStreamUncacheable = new Set<string>();
 const MAX_RAM_STREAM_BYTES = 24 * 1024 * 1024;
 const MAX_RAM_STREAM_ENTRIES = 3;
 const MAX_CONCURRENT_PREFETCHES = 2;
+
+function purgeTicketResources(ticketId: string): void {
+  const inflight = ramStreamInFlight.get(ticketId);
+  if (inflight) {
+    inflight.abort();
+    ramStreamInFlight.delete(ticketId);
+  }
+  ramStreamCache.delete(ticketId);
+  ramStreamUncacheable.delete(ticketId);
+}
 
 function prefetchStreamToRam(ticketId: string, ticket: ProxyStreamTicket): void {
   if (
@@ -151,9 +170,10 @@ function parseHttpRange(rangeHeader: string, total: number): { start: number; en
 }
 
 function setRestrictedCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse) {
-  const origin = req.headers.origin;
-  if (!origin || origin === 'null' || origin.startsWith('file://') || origin.startsWith('http://localhost:')) {
-    res.setHeader('Access-Control-Allow-Origin', origin && origin !== 'null' ? origin : '*');
+  const allowedOrigin = resolveAllowedCorsOrigin(req.headers.origin);
+  res.setHeader('Vary', 'Origin');
+  if (allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
   }
   res.setHeader('Access-Control-Allow-Headers', 'Range');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
@@ -265,8 +285,13 @@ function startLocalAudioProxy(): Promise<number> {
           res.end('Invalid ticket');
           return;
         }
+        evictExpiredStreamTickets(streamTickets, purgeTicketResources);
         const ticket = streamTickets.get(ticketId);
-        if (!ticket) {
+        if (!ticket || isStreamTicketExpired(ticket.createdAt)) {
+          if (ticket) {
+            streamTickets.delete(ticketId);
+            purgeTicketResources(ticketId);
+          }
           res.writeHead(404);
           res.end('Stream ticket expired');
           return;
@@ -416,9 +441,23 @@ function createWindow() {
     mainWindow?.webContents.send('window:maximizeChanged', false);
   });
 
+  mainWindow.on('close', (e) => {
+    if (closeToTray && !isQuitting) {
+      e.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function restoreMainWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
 }
 
 function setupTray() {
@@ -426,18 +465,24 @@ function setupTray() {
   if (!fs.existsSync(iconPath)) return;
   const img = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
   tray = new Tray(img);
-  tray.setToolTip('Aurora Music v1.3.0');
+  tray.setToolTip(`Aurora Music v${app.getVersion()}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Buka Aurora', click: () => mainWindow?.show() },
+      { label: 'Buka Aurora', click: () => restoreMainWindow() },
       { label: 'Putar / Jeda', click: () => mainWindow?.webContents.send('media:key', 'playPause') },
       { label: 'Lagu Berikutnya', click: () => mainWindow?.webContents.send('media:key', 'next') },
       { label: 'Lagu Sebelumnya', click: () => mainWindow?.webContents.send('media:key', 'previous') },
       { type: 'separator' },
-      { label: 'Keluar', click: () => app.quit() },
+      {
+        label: 'Keluar',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
     ])
   );
-  tray.on('double-click', () => mainWindow?.show());
+  tray.on('double-click', () => restoreMainWindow());
 }
 
 function registerIPC() {
@@ -450,6 +495,13 @@ function registerIPC() {
   ipcMain.handle('window:close', () => mainWindow?.close());
   ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
   ipcMain.handle('window:isFocused', () => mainWindow?.isFocused() ?? true);
+  ipcMain.handle('window:getVersion', () => app.getVersion());
+  ipcMain.handle('window:getCloseToTray', () => closeToTray);
+  ipcMain.handle('window:setCloseToTray', (_e, enabled: boolean) => {
+    closeToTray = Boolean(enabled);
+    saveWindowPrefs(app.getPath('userData'), { closeToTray });
+    return closeToTray;
+  });
 
   ipcMain.handle('cloud:pullVault', () => readAuroraSyncVault(authService.getSession()));
   ipcMain.handle('cloud:pushVault', (_e, encodedBlob: string, knownPlaylistId?: string) =>
@@ -505,11 +557,11 @@ function registerIPC() {
   ipcMain.handle('yt:resolveStream', async (_e, videoId: string, quality: any, forceRefresh: boolean) => {
     const cleanId = isValidVideoId(videoId);
     if (!cleanId) throw new Error('ID lagu tidak valid');
+    evictExpiredStreamTickets(streamTickets, purgeTicketResources);
     const offlinePath = offlineService.getLocalPath(cleanId);
     if (offlinePath && !forceRefresh) {
       return {
         streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/offline/${encodeURIComponent(cleanId)}`,
-        directUrl: offlinePath,
         bitrate: 131000,
         badge: 'OFFLINE M4A',
         isOffline: true,
@@ -523,13 +575,17 @@ function registerIPC() {
       mimeType: candidate.mimeType,
       createdAt: Date.now(),
     });
-    if (streamTickets.size > 40) {
+    while (streamTickets.size > 40) {
       const oldest = streamTickets.keys().next().value;
-      if (oldest) streamTickets.delete(oldest);
+      if (oldest) {
+        streamTickets.delete(oldest);
+        purgeTicketResources(oldest);
+      } else {
+        break;
+      }
     }
     return {
       streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/stream/${encodeURIComponent(ticketId)}`,
-      directUrl: candidate.url,
       durationSeconds: candidate.durationSeconds,
       bitrate: candidate.bitrate,
       badge: candidate.badge,
@@ -602,28 +658,44 @@ function registerIPC() {
   );
 }
 
-app.whenReady().then(async () => {
-  authService = new YTMusicAuthService(app.getPath('userData'));
-  offlineService = new OfflineStorageService(app.getPath('userData'));
-  listenTogether = new ListenTogetherService(
-    (state) => mainWindow?.webContents.send('sync:stateChanged', state),
-    (payload) => mainWindow?.webContents.send('sync:remotePlayback', payload)
-  );
-  proxyPort = await startLocalAudioProxy();
-  registerIPC();
-  createWindow();
-  setupTray();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
-  globalShortcut.register('MediaPlayPause', () => mainWindow?.webContents.send('media:key', 'playPause'));
-  globalShortcut.register('MediaNextTrack', () => mainWindow?.webContents.send('media:key', 'next'));
-  globalShortcut.register('MediaPreviousTrack', () => mainWindow?.webContents.send('media:key', 'previous'));
-});
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    restoreMainWindow();
+  });
 
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
-  listenTogether?.leave();
-});
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.whenReady().then(async () => {
+    const userDataDir = app.getPath('userData');
+    closeToTray = loadWindowPrefs(userDataDir).closeToTray;
+    authService = new YTMusicAuthService(userDataDir);
+    offlineService = new OfflineStorageService(userDataDir);
+    listenTogether = new ListenTogetherService(
+      (state) => mainWindow?.webContents.send('sync:stateChanged', state),
+      (payload) => mainWindow?.webContents.send('sync:remotePlayback', payload)
+    );
+    proxyPort = await startLocalAudioProxy();
+    registerIPC();
+    createWindow();
+    setupTray();
+
+    globalShortcut.register('MediaPlayPause', () => mainWindow?.webContents.send('media:key', 'playPause'));
+    globalShortcut.register('MediaNextTrack', () => mainWindow?.webContents.send('media:key', 'next'));
+    globalShortcut.register('MediaPreviousTrack', () => mainWindow?.webContents.send('media:key', 'previous'));
+  });
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    listenTogether?.leave();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

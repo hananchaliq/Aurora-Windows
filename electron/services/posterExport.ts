@@ -6,20 +6,11 @@ import { promisify } from 'util';
 import { dialog } from 'electron';
 import { resolveDownloadableMP4Stream } from './streamExtractor';
 import { normalizeFragmentedMP4File } from './mp4Normalizer';
+import { findFfmpegBinary, resolveUnpackedAsarPath } from './ffmpegResolver';
+
+export { findFfmpegBinary, resolveUnpackedAsarPath };
 
 const execFileAsync = promisify(execFile);
-
-function findFfmpegPath(): string {
-  const candidates = [
-    'F:\\ffmpeg\\bin\\ffmpeg.exe',
-    'C:\\ffmpeg\\bin\\ffmpeg.exe',
-    'ffmpeg',
-  ];
-  for (const c of candidates) {
-    if (c === 'ffmpeg' || fs.existsSync(c)) return c;
-  }
-  return 'ffmpeg';
-}
 
 function validatePngDataUrl(dataUrl: unknown): Buffer {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
@@ -115,7 +106,7 @@ export async function exportPosterVideoWithMusic(params: {
     const fadeOutStart = Math.max(0, dur - 0.8);
     const targetSize =
       params.aspect === '1x1' ? '1080x1080' : params.aspect === '4x5' ? '1080x1350' : '1080x1920';
-    const ffmpeg = findFfmpegPath();
+    const ffmpeg = findFfmpegBinary();
 
     // Single still image -> zoompan produces exactly dur * 30 frames (NO -loop 1 multiplier bug!)
     const totalFrames = Math.round(dur * 30);
@@ -237,7 +228,7 @@ export async function exportLivePosterMotionMP4(params: {
       }
     }
 
-    const ffmpeg = findFfmpegPath();
+    const ffmpeg = findFfmpegBinary();
     const args: string[] = [
       '-y',
       '-framerate',

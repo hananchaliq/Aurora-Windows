@@ -30,6 +30,9 @@ export interface AuroraBridgeAPI {
     close: () => Promise<void>;
     isMaximized: () => Promise<boolean>;
     isFocused: () => Promise<boolean>;
+    getVersion: () => Promise<string>;
+    getCloseToTray: () => Promise<boolean>;
+    setCloseToTray: (enabled: boolean) => Promise<boolean>;
     onFocusChanged: (cb: (focused: boolean) => void) => () => void;
     onMaximizeChanged: (cb: (maximized: boolean) => void) => () => void;
   };

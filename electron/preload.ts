@@ -1,13 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
-  version: '1.3.0',
+  version: '1.4.0',
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
     close: () => ipcRenderer.invoke('window:close'),
     isMaximized: () => ipcRenderer.invoke('window:isMaximized') as Promise<boolean>,
     isFocused: () => ipcRenderer.invoke('window:isFocused') as Promise<boolean>,
+    getVersion: () => ipcRenderer.invoke('window:getVersion') as Promise<string>,
+    getCloseToTray: () => ipcRenderer.invoke('window:getCloseToTray') as Promise<boolean>,
+    setCloseToTray: (enabled: boolean) =>
+      ipcRenderer.invoke('window:setCloseToTray', Boolean(enabled)) as Promise<boolean>,
     onFocusChanged: (cb: (focused: boolean) => void) => {
       const listener = (_e: any, focused: boolean) => cb(Boolean(focused));
       ipcRenderer.on('window:focusChanged', listener);

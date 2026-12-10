@@ -52,6 +52,10 @@ interface LibraryViewProps {
   onDownload: (track: Track) => void;
   onRemoveOffline: (trackId: string) => void;
   onAddNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  onAddToPlaylist: (playlistId: string, track: Track) => void;
+  onCreatePlaylistWithTrack: (track: Track) => void;
+  onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   onOpenPoster: (track: Track) => void;
 }
 
@@ -86,6 +90,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onDownload,
   onRemoveOffline,
   onAddNext,
+  onAddToQueue,
+  onAddToPlaylist,
+  onCreatePlaylistWithTrack,
+  onRemoveTrackFromPlaylist,
   onOpenPoster,
 }) => {
   const [segment, setSegment] = useState<LibrarySegment>('playlist');
@@ -196,6 +204,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 onToggleLike={() => onToggleLike(track)}
                 onDownload={() => onDownload(track)}
                 onAddNext={() => onAddNext(track)}
+                onAddToQueue={() => onAddToQueue(track)}
+                localPlaylists={localPlaylists}
+                onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+                onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
+                onRemoveFromPlaylist={
+                  isDeletable ? () => onRemoveTrackFromPlaylist(activeLocal.id, track.id) : undefined
+                }
                 onOpenPoster={() => onOpenPoster(track)}
               />
             ))
@@ -465,6 +480,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     onToggleLike={() => onToggleLike(track)}
                     onDownload={() => onDownload(track)}
                     onAddNext={() => onAddNext(track)}
+                    onAddToQueue={() => onAddToQueue(track)}
+                    localPlaylists={localPlaylists}
+                    onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+                    onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
                     onOpenPoster={() => onOpenPoster(track)}
                   />
                 ))
@@ -532,6 +551,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         onToggleLike={() => onToggleLike(rec.track)}
                         onDownload={() => undefined}
                         onAddNext={() => onAddNext(rec.track)}
+                        onAddToQueue={() => onAddToQueue(rec.track)}
+                        localPlaylists={localPlaylists}
+                        onAddToPlaylist={(plId) => onAddToPlaylist(plId, rec.track)}
+                        onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(rec.track)}
                         onOpenPoster={() => onOpenPoster(rec.track)}
                       />
                     </div>

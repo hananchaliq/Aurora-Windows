@@ -1,15 +1,26 @@
-import React from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
   Heart,
   Download,
   Check,
   ListPlus,
+  ListEnd,
+  ListMusic,
   Image as ImageIcon,
   Loader2,
+  MoreHorizontal,
+  Plus,
+  ChevronRight,
+  Trash2,
 } from 'lucide-react';
-import { formatDuration, upgradeArtworkURL, type Track } from '../types/music';
+import {
+  formatDuration,
+  upgradeArtworkURL,
+  type LocalPlaylist,
+  type Track,
+} from '../types/music';
 import {
   AURORA_SPRINGS,
   LiveAudioVisualizerBars,
@@ -24,10 +35,15 @@ interface TrackRowProps {
   isLiked: boolean;
   isOffline: boolean;
   isDownloading: boolean;
+  localPlaylists?: LocalPlaylist[];
   onPlay: () => void;
   onToggleLike: () => void;
   onDownload: () => void;
   onAddNext: () => void;
+  onAddToQueue?: () => void;
+  onAddToPlaylist?: (playlistId: string) => void;
+  onCreatePlaylistWithTrack?: () => void;
+  onRemoveFromPlaylist?: () => void;
   onOpenPoster: () => void;
 }
 
@@ -39,18 +55,66 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   isLiked,
   isOffline,
   isDownloading,
+  localPlaylists = [],
   onPlay,
   onToggleLike,
   onDownload,
   onAddNext,
+  onAddToQueue,
+  onAddToPlaylist,
+  onCreatePlaylistWithTrack,
+  onRemoveFromPlaylist,
   onOpenPoster,
 }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showPlaylistSubmenu, setShowPlaylistSubmenu] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+        setShowPlaylistSubmenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setShowPlaylistSubmenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
+  const toggleMenu = () => {
+    if (!menuOpen && triggerBtnRef.current) {
+      const rect = triggerBtnRef.current.getBoundingClientRect();
+      setOpenUpward(window.innerHeight - rect.bottom < 260);
+    }
+    setMenuOpen((prev) => {
+      if (prev) setShowPlaylistSubmenu(false);
+      return !prev;
+    });
+  };
+
+  const hasOverflowActions = Boolean(
+    onAddToQueue || onAddToPlaylist || onCreatePlaylistWithTrack || onRemoveFromPlaylist
+  );
+
   return (
     <motion.div
-      whileTap={{ scale: 0.992 }}
+      whileTap={menuOpen ? undefined : { scale: 0.992 }}
       transition={AURORA_SPRINGS.tactileGlass}
-      className={`group grid grid-cols-[26px_48px_minmax(0,1.6fr)_minmax(0,1fr)_auto_52px] items-center gap-3 px-2.5 py-2 rounded-[12px] transition-colors ${
-        isCurrent ? 'bg-white/[0.065]' : 'hover:bg-white/[0.04]'
+      className={`group relative grid grid-cols-[26px_48px_minmax(0,1.6fr)_minmax(0,1fr)_auto_52px] items-center gap-3 px-2.5 py-2 rounded-[12px] transition-colors ${
+        menuOpen ? 'z-30 bg-white/[0.06]' : isCurrent ? 'bg-white/[0.065]' : 'hover:bg-white/[0.04]'
       }`}
     >
       {/* Rank / Play */}
@@ -111,8 +175,12 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         {track.album || ''}
       </div>
 
-      {/* Quiet hover actions with tactile bounce */}
-      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      {/* Quiet hover actions with tactile bounce + compact obsidian overflow menu */}
+      <div
+        className={`flex items-center gap-0.5 transition-opacity ${
+          menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+        }`}
+      >
         <TactileBounceButton
           onClick={onToggleLike}
           className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
@@ -163,6 +231,164 @@ export const TrackRow: React.FC<TrackRowProps> = ({
             <Download className="w-3.5 h-3.5" />
           )}
         </TactileBounceButton>
+
+        {onRemoveFromPlaylist && (
+          <TactileBounceButton
+            onClick={onRemoveFromPlaylist}
+            className="w-7 h-7 rounded-full text-white/45 hover:text-[#ff578a] hover:bg-[#ff578a]/15 flex items-center justify-center transition-colors"
+            title="Hapus dari Playlist"
+            aria-label="Hapus dari Playlist"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </TactileBounceButton>
+        )}
+
+        {hasOverflowActions && (
+          <div ref={menuContainerRef} className="relative">
+            <button
+              ref={triggerBtnRef}
+              type="button"
+              onClick={toggleMenu}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="Opsi lainnya"
+              title="Opsi lainnya"
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                menuOpen
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-white/55 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  role="menu"
+                  initial={{ opacity: 0, scale: 0.96, y: openUpward ? 6 : -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: openUpward ? 4 : -4 }}
+                  transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                  className={`absolute right-0 ${
+                    openUpward ? 'bottom-full mb-1.5 origin-bottom-right' : 'top-full mt-1.5 origin-top-right'
+                  } w-[224px] rounded-[14px] bg-[#16171d] border border-white/[0.1] shadow-[0_18px_40px_rgba(0,0,0,0.68)] p-1.5 z-50`}
+                >
+                  {onAddToQueue && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onAddToQueue();
+                        setMenuOpen(false);
+                        setShowPlaylistSubmenu(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[9px] text-[12.5px] font-medium text-white/90 hover:bg-white/[0.08] text-left transition-colors"
+                    >
+                      <ListEnd className="w-3.5 h-3.5 text-white/65 shrink-0" />
+                      <span className="truncate">Tambah ke Antrean</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onAddNext();
+                      setMenuOpen(false);
+                      setShowPlaylistSubmenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[9px] text-[12.5px] font-medium text-white/90 hover:bg-white/[0.08] text-left transition-colors"
+                  >
+                    <ListPlus className="w-3.5 h-3.5 text-white/65 shrink-0" />
+                    <span className="truncate">Putar Berikutnya</span>
+                  </button>
+
+                  {(onAddToPlaylist || onCreatePlaylistWithTrack) && (
+                    <div className="mt-0.5 pt-0.5 border-t border-white/[0.06]">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-expanded={showPlaylistSubmenu}
+                        onClick={() => setShowPlaylistSubmenu((v) => !v)}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[9px] text-[12.5px] font-medium text-white/90 hover:bg-white/[0.08] text-left transition-colors"
+                      >
+                        <ListMusic className="w-3.5 h-3.5 text-white/65 shrink-0" />
+                        <span className="flex-1 truncate">Tambah ke Playlist</span>
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 text-white/45 shrink-0 transition-transform ${
+                            showPlaylistSubmenu ? 'rotate-90' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {showPlaylistSubmenu && (
+                        <div className="mt-1 pl-1.5 space-y-0.5 max-h-[168px] overflow-y-auto">
+                          {localPlaylists.map((pl) => {
+                            const alreadyIn = pl.tracks.some((t) => t.id === track.id);
+                            return (
+                              <button
+                                key={pl.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onAddToPlaylist?.(pl.id);
+                                  setMenuOpen(false);
+                                  setShowPlaylistSubmenu(false);
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] text-white/80 hover:text-white hover:bg-white/[0.08] text-left transition-colors"
+                              >
+                                <span className="truncate">{pl.title}</span>
+                                {alreadyIn ? (
+                                  <Check className="w-3.5 h-3.5 text-[#4be3ac] shrink-0" />
+                                ) : (
+                                  <Plus className="w-3 h-3 text-white/40 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                          {onCreatePlaylistWithTrack && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onCreatePlaylistWithTrack();
+                                setMenuOpen(false);
+                                setShowPlaylistSubmenu(false);
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] font-semibold text-[#6bdcff] hover:bg-white/[0.08] text-left transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Buat Playlist Baru</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {onRemoveFromPlaylist && (
+                    <div className="mt-0.5 pt-0.5 border-t border-white/[0.06]">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onRemoveFromPlaylist();
+                          setMenuOpen(false);
+                          setShowPlaylistSubmenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[9px] text-[12.5px] font-medium text-[#ff578a] hover:bg-[#ff578a]/15 text-left transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Hapus dari Playlist</span>
+                      </button>
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
       </div>
 
       {/* Duration */}

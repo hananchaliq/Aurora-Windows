@@ -6,6 +6,7 @@ import {
   upgradeArtworkURL,
   type CollectionDetail,
   type HomeShelf,
+  type LocalPlaylist,
   type MusicCollectionItem,
   type Track,
 } from '../types/music';
@@ -31,6 +32,7 @@ interface HomeViewProps {
   likedIds: Set<string>;
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
+  localPlaylists: LocalPlaylist[];
   selectedCollection: CollectionDetail | null;
   isLoadingCollection: boolean;
   onRefresh: () => void;
@@ -41,6 +43,9 @@ interface HomeViewProps {
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
   onAddNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  onAddToPlaylist: (playlistId: string, track: Track) => void;
+  onCreatePlaylistWithTrack: (track: Track) => void;
   onOpenPoster: (track: Track) => void;
   onSearchMood: (mood: string) => void;
 }
@@ -64,6 +69,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   likedIds,
   offlineIds,
   downloadingIds,
+  localPlaylists,
   selectedCollection,
   isLoadingCollection,
   onRefresh,
@@ -74,6 +80,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleLike,
   onDownload,
   onAddNext,
+  onAddToQueue,
+  onAddToPlaylist,
+  onCreatePlaylistWithTrack,
   onOpenPoster,
   onSearchMood,
 }) => {
@@ -173,6 +182,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               onToggleLike={() => onToggleLike(track)}
               onDownload={() => onDownload(track)}
               onAddNext={() => onAddNext(track)}
+              onAddToQueue={() => onAddToQueue(track)}
+              localPlaylists={localPlaylists}
+              onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+              onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
               onOpenPoster={() => onOpenPoster(track)}
             />
           ))}
@@ -389,6 +402,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onToggleLike={() => onToggleLike(track)}
                   onDownload={() => onDownload(track)}
                   onAddNext={() => onAddNext(track)}
+                  onAddToQueue={() => onAddToQueue(track)}
+                  localPlaylists={localPlaylists}
+                  onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+                  onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
                   onOpenPoster={() => onOpenPoster(track)}
                 />
               ))}

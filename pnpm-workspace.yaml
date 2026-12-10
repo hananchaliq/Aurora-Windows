@@ -2,7 +2,10 @@ allowBuilds:
   electron: true
   esbuild: true
   electron-winstaller: true
+  ffmpeg-static: true
+  protobufjs: false
 onlyBuiltDependencies:
   - electron
   - esbuild
   - electron-winstaller
+  - ffmpeg-static

@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Search, Disc3, Play } from 'lucide-react';
 import {
   upgradeArtworkURL,
+  type LocalPlaylist,
   type MusicCollectionItem,
   type OfflineTrackRecord,
   type SearchFilter,
@@ -27,11 +28,15 @@ interface SearchViewProps {
   likedIds: Set<string>;
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
+  localPlaylists: LocalPlaylist[];
   onPlayTrack: (track: Track, list: Track[], source: 'search' | 'home') => void;
   onOpenCollection: (item: MusicCollectionItem) => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
   onAddNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  onAddToPlaylist: (playlistId: string, track: Track) => void;
+  onCreatePlaylistWithTrack: (track: Track) => void;
   onOpenPoster: (track: Track) => void;
 }
 
@@ -54,11 +59,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
   likedIds,
   offlineIds,
   downloadingIds,
+  localPlaylists,
   onPlayTrack,
   onOpenCollection,
   onToggleLike,
   onDownload,
   onAddNext,
+  onAddToQueue,
+  onAddToPlaylist,
+  onCreatePlaylistWithTrack,
   onOpenPoster,
 }) => {
   const [scope, setScope] = useState<SearchScope>('youtube');
@@ -258,6 +267,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     onToggleLike={() => onToggleLike(stat.track)}
                     onDownload={() => onDownload(stat.track)}
                     onAddNext={() => onAddNext(stat.track)}
+                    onAddToQueue={() => onAddToQueue(stat.track)}
+                    localPlaylists={localPlaylists}
+                    onAddToPlaylist={(plId) => onAddToPlaylist(plId, stat.track)}
+                    onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(stat.track)}
                     onOpenPoster={() => onOpenPoster(stat.track)}
                   />
                 ))}
@@ -335,6 +348,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   onToggleLike={() => onToggleLike(track)}
                   onDownload={() => onDownload(track)}
                   onAddNext={() => onAddNext(track)}
+                  onAddToQueue={() => onAddToQueue(track)}
+                  localPlaylists={localPlaylists}
+                  onAddToPlaylist={(plId) => onAddToPlaylist(plId, track)}
+                  onCreatePlaylistWithTrack={() => onCreatePlaylistWithTrack(track)}
                   onOpenPoster={() => onOpenPoster(track)}
                 />
               ))}

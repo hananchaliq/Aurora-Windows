@@ -8,6 +8,38 @@ import {
 } from '../types/music';
 import { drawAuroraTransparentIcon, getCanvasDimensions } from './depthPosterRenderer';
 
+const ID_DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+export function formatIndonesianLockscreenDateTime(date: Date = new Date()): {
+  dateLabel: string;
+  timeLabel: string;
+} {
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  const dayName = ID_DAYS[safeDate.getDay()] ?? 'Senin';
+  const dayNum = safeDate.getDate();
+  const monthName = ID_MONTHS[safeDate.getMonth()] ?? 'Januari';
+  const hours = String(safeDate.getHours()).padStart(2, '0');
+  const minutes = String(safeDate.getMinutes()).padStart(2, '0');
+  return {
+    dateLabel: `${dayName}, ${dayNum} ${monthName}`,
+    timeLabel: `${hours}:${minutes}`,
+  };
+}
+
 export const LEGACY_TEMPLATES: Array<{ id: PosterTemplateId; label: string; tag: string }> = [
   { id: 'auvalysCard', label: 'Auvalys Card', tag: 'Viral TT' },
   { id: 'auroraFloat', label: 'Aurora 3D', tag: 'Eksklusif' },
@@ -622,12 +654,13 @@ export function renderLegacyPoster(
     ctx.fillText(artist, 110, H - 175, W - 220);
   } else if (template === 'lockscreen') {
     const isSquare = aspect === '1x1';
+    const { dateLabel, timeLabel } = formatIndonesianLockscreenDateTime();
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
     ctx.font = '600 30px "Inter", sans-serif';
-    ctx.fillText('Senin, 8 Desember', W / 2, isSquare ? 110 : 165);
+    ctx.fillText(dateLabel, W / 2, isSquare ? 110 : 165);
     ctx.font = `800 ${isSquare ? 118 : 168}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText('21:08', W / 2, isSquare ? 225 : 325);
+    ctx.fillText(timeLabel, W / 2, isSquare ? 225 : 325);
     const coverTop = isSquare ? 260 : 375;
     const cardTop = H - 365;
     const coverSz = Math.min(540, Math.max(220, cardTop - coverTop - 44));

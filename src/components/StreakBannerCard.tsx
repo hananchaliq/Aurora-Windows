@@ -77,14 +77,16 @@ export const StreakBannerCard: React.FC<StreakBannerCardProps> = ({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
           <span className="text-[19px] font-bold font-mono-num text-white">
-            {Math.max(1, streakDays)}
+            {Math.max(0, Math.floor(streakDays))}
           </span>
           <span className="text-[14px] font-medium text-white/[0.68]">hari berturut-turut</span>
         </div>
         <div className="text-[12px] text-white/45 mt-0.5 truncate">
           {isLit
             ? 'Berkobar'
-            : 'Apimu sedang istirahat. Putar satu lagu hari ini agar menyala lagi'}
+            : streakDays > 0
+              ? 'Apimu sedang istirahat. Putar satu lagu hari ini agar menyala lagi'
+              : 'Mulai streak harianmu. Putar satu lagu hari ini agar menyala'}
         </div>
       </div>
     </TactileGlassButton>

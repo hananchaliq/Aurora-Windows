@@ -309,6 +309,7 @@ export const App: React.FC = () => {
                       likedIds={likedIds}
                       offlineIds={offlineIds}
                       downloadingIds={downloadingIds}
+                      localPlaylists={snap.localPlaylists}
                       selectedCollection={selectedCollection}
                       isLoadingCollection={isLoadingCollection}
                       onRefresh={() => void auroraEngine.refreshHomeAndAccount()}
@@ -323,6 +324,15 @@ export const App: React.FC = () => {
                       onToggleLike={(t) => void auroraEngine.toggleLike(t)}
                       onDownload={(t) => void auroraEngine.downloadOffline(t)}
                       onAddNext={(t) => auroraEngine.playNextInQueue(t)}
+                      onAddToQueue={(t) => auroraEngine.addToQueue(t)}
+                      onAddToPlaylist={(plId, t) => auroraEngine.addTrackToLocalPlaylist(plId, t)}
+                      onCreatePlaylistWithTrack={(t) => {
+                        const pl = auroraEngine.createLocalPlaylist(
+                          `Playlist #${snap.localPlaylists.length + 1}`,
+                          [t]
+                        );
+                        setSelectedLocalPlaylistId(pl.id);
+                      }}
                       onOpenPoster={handleOpenPoster}
                       onSearchMood={(mood) => {
                         setSearchQuery(mood);
@@ -344,11 +354,21 @@ export const App: React.FC = () => {
                       likedIds={likedIds}
                       offlineIds={offlineIds}
                       downloadingIds={downloadingIds}
+                      localPlaylists={snap.localPlaylists}
                       onPlayTrack={(track, list, src) => void auroraEngine.playTrack(track, list, src)}
                       onOpenCollection={(item) => void handleOpenCollection(item)}
                       onToggleLike={(t) => void auroraEngine.toggleLike(t)}
                       onDownload={(t) => void auroraEngine.downloadOffline(t)}
                       onAddNext={(t) => auroraEngine.playNextInQueue(t)}
+                      onAddToQueue={(t) => auroraEngine.addToQueue(t)}
+                      onAddToPlaylist={(plId, t) => auroraEngine.addTrackToLocalPlaylist(plId, t)}
+                      onCreatePlaylistWithTrack={(t) => {
+                        const pl = auroraEngine.createLocalPlaylist(
+                          `Playlist #${snap.localPlaylists.length + 1}`,
+                          [t]
+                        );
+                        setSelectedLocalPlaylistId(pl.id);
+                      }}
                       onOpenPoster={handleOpenPoster}
                     />
                   )}
@@ -380,6 +400,18 @@ export const App: React.FC = () => {
                       onDownload={(t) => void auroraEngine.downloadOffline(t)}
                       onRemoveOffline={(id) => void auroraEngine.removeOffline(id)}
                       onAddNext={(t) => auroraEngine.playNextInQueue(t)}
+                      onAddToQueue={(t) => auroraEngine.addToQueue(t)}
+                      onAddToPlaylist={(plId, t) => auroraEngine.addTrackToLocalPlaylist(plId, t)}
+                      onCreatePlaylistWithTrack={(t) => {
+                        const pl = auroraEngine.createLocalPlaylist(
+                          `Playlist #${snap.localPlaylists.length + 1}`,
+                          [t]
+                        );
+                        setSelectedLocalPlaylistId(pl.id);
+                      }}
+                      onRemoveTrackFromPlaylist={(plId, trackId) =>
+                        auroraEngine.removeTrackFromLocalPlaylist(plId, trackId)
+                      }
                       onOpenPoster={handleOpenPoster}
                     />
                   )}
@@ -403,6 +435,7 @@ export const App: React.FC = () => {
                       likedIds={likedIds}
                       offlineIds={offlineIds}
                       downloadingIds={downloadingIds}
+                      localPlaylists={snap.localPlaylists}
                       onNavigate={setActiveView}
                       onOpenSyncPanel={() => handleOpenPanelTab('sync')}
                       onToggleAutoCloudSync={(en) => auroraEngine.setAutoCloudSync(en)}
@@ -413,6 +446,15 @@ export const App: React.FC = () => {
                       onToggleLike={(t) => void auroraEngine.toggleLike(t)}
                       onDownload={(t) => void auroraEngine.downloadOffline(t)}
                       onAddNext={(t) => auroraEngine.playNextInQueue(t)}
+                      onAddToQueue={(t) => auroraEngine.addToQueue(t)}
+                      onAddToPlaylist={(plId, t) => auroraEngine.addTrackToLocalPlaylist(plId, t)}
+                      onCreatePlaylistWithTrack={(t) => {
+                        const pl = auroraEngine.createLocalPlaylist(
+                          `Playlist #${snap.localPlaylists.length + 1}`,
+                          [t]
+                        );
+                        setSelectedLocalPlaylistId(pl.id);
+                      }}
                       onOpenPoster={handleOpenPoster}
                     />
                   )}
@@ -467,7 +509,23 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeView === 'settings' && <SettingsView onBack={() => setActiveView('kamu')} />}
+                  {activeView === 'settings' && (
+                    <SettingsView
+                      quality={snap.quality}
+                      crossfadeSeconds={snap.crossfadeSeconds}
+                      sponsorBlockEnabled={snap.sponsorBlockEnabled}
+                      autoplayEnabled={snap.autoplayEnabled}
+                      audioOutputDeviceId={snap.audioOutputDeviceId}
+                      offlineTracks={snap.offlineTracks}
+                      onBack={() => setActiveView('kamu')}
+                      onChangeQuality={(q) => auroraEngine.setQuality(q)}
+                      onChangeCrossfade={(s) => auroraEngine.setCrossfadeSeconds(s)}
+                      onToggleSponsorBlock={(e) => auroraEngine.setSponsorBlockEnabled(e)}
+                      onToggleAutoplay={(e) => auroraEngine.setAutoplayEnabled(e)}
+                      onChangeAudioOutputDevice={(id) => auroraEngine.setAudioOutputDevice(id)}
+                      onClearAllOffline={() => auroraEngine.clearAllOffline()}
+                    />
+                  )}
                 </motion.div>
               </AnimatePresence>
             </main>

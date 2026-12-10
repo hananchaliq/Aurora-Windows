@@ -187,7 +187,7 @@ export async function fetchLyrics(
       if (durationSeconds > 15) params.set('duration', String(Math.round(durationSeconds)));
 
       const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-        headers: { 'User-Agent': 'AuroraMusic/1.3.0 (Windows)' },
+        headers: { 'User-Agent': 'AuroraMusic/1.4.0 (Windows)' },
         signal: AbortSignal.timeout(8000),
       });
       if (res.ok) {
@@ -212,7 +212,7 @@ export async function fetchLyrics(
     for (const qStr of queries) {
       const q = new URLSearchParams({ q: qStr });
       const searchRes = await fetch(`https://lrclib.net/api/search?${q.toString()}`, {
-        headers: { 'User-Agent': 'AuroraMusic/1.3.0 (Windows)' },
+        headers: { 'User-Agent': 'AuroraMusic/1.4.0 (Windows)' },
         signal: AbortSignal.timeout(8000),
       });
       if (!searchRes.ok) continue;
