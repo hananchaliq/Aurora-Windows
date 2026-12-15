@@ -613,7 +613,12 @@ function registerIPC() {
         isOffline: true,
       };
     }
-    const candidate = await resolveAudioStream(cleanId, quality || 'high', Boolean(forceRefresh));
+    const candidate = await resolveAudioStream(
+      cleanId,
+      quality || 'high',
+      Boolean(forceRefresh),
+      authService.getSession()
+    );
     const ticketId = `${cleanId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     streamTickets.set(ticketId, {
       url: candidate.url,

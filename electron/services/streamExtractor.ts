@@ -1,4 +1,10 @@
-import { INNERTUBE_PROFILES, innerTubePost } from './ytmusic';
+import { Innertube } from 'youtubei.js';
+import {
+  buildAllowedCookieHeader,
+  INNERTUBE_PROFILES,
+  innerTubePost,
+  type YTMusicCookieSession,
+} from './ytmusic';
 
 export interface ResolvedAudioCandidate {
   url: string;
@@ -31,19 +37,22 @@ async function verifyStreamReachable(url: string, userAgent: string): Promise<bo
 export async function resolveAudioStream(
   videoId: string,
   quality: 'high' | 'balanced' | 'dataSaver' = 'high',
-  forceRefresh = false
+  forceRefresh = false,
+  session?: YTMusicCookieSession | null
 ): Promise<ResolvedAudioCandidate> {
-  const key = `${videoId}_${quality}`;
+  const hasSession = Boolean(session && Object.keys(session.cookies || {}).length > 0);
+  const key = `${videoId}_${quality}_${hasSession ? 'auth' : 'anon'}`;
   const cached = streamCache.get(key);
   if (!forceRefresh && cached && Date.now() < cached.expiresAt - 180_000) {
     return cached;
   }
 
   const attempts = [
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false },
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: true },
-    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false },
-    { profile: INNERTUBE_PROFILES.iosProducer, refreshVisitor: false },
+    ...(hasSession ? [{ profile: INNERTUBE_PROFILES.webRemix, refreshVisitor: false, useSession: true }] : []),
+    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false, useSession: hasSession },
+    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: true, useSession: hasSession },
+    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false, useSession: hasSession },
+    { profile: INNERTUBE_PROFILES.iosProducer, refreshVisitor: false, useSession: hasSession },
   ];
 
   let lastReason = 'Stream audio tidak tersedia.';
@@ -54,7 +63,7 @@ export async function resolveAudioStream(
         'player',
         { videoId, contentCheckOk: true, racyCheckOk: true },
         attempt.profile,
-        null,
+        attempt.useSession ? session : null,
         attempt.refreshVisitor
       );
 
@@ -115,16 +124,59 @@ export async function resolveAudioStream(
     }
   }
 
+  if (hasSession) {
+    try {
+      const cookieHeader = buildAllowedCookieHeader(session!.cookies);
+      const yt = await Innertube.create({
+        cookie: cookieHeader,
+        retrieve_player: true,
+        generate_session_locally: true,
+      });
+      const info = await yt.getBasicInfo(videoId);
+      const format = info.chooseFormat({
+        type: 'audio',
+        quality: quality === 'dataSaver' ? 'worst' : 'best',
+      });
+      const decipheredUrl = await format.decipher(yt.session.player);
+      if (decipheredUrl) {
+        const ok = await verifyStreamReachable(decipheredUrl, INNERTUBE_PROFILES.webRemix.userAgent);
+        if (ok) {
+          const kbps = Math.max(48, Math.round((format.bitrate || 128000) / 1000));
+          const isOpus = String(format.mime_type || '').includes('opus');
+          const result: ResolvedAudioCandidate = {
+            url: decipheredUrl,
+            mimeType: format.mime_type || 'audio/mp4',
+            bitrate: format.bitrate || 128000,
+            userAgent: INNERTUBE_PROFILES.webRemix.userAgent,
+            durationSeconds: info.basic_info?.duration || undefined,
+            expiresAt: Date.now() + 3 * 3600_000,
+            badge: isOpus ? `OPUS ${kbps}K` : `AAC ${kbps}K`,
+          };
+          streamCache.set(key, result);
+          return result;
+        }
+      }
+    } catch (e: any) {
+      lastReason = e?.message || lastReason;
+    }
+  }
+
+  if (/bot|login/i.test(lastReason) && !hasSession) {
+    throw new Error('YouTube meminta login anti-bot. Masuk akun YouTube Music di menu Kamu lalu coba lagi.');
+  }
   throw new Error(lastReason);
 }
 
 export async function resolveDownloadableMP4Stream(
   videoId: string,
-  quality: 'high' | 'balanced' | 'dataSaver' = 'high'
+  quality: 'high' | 'balanced' | 'dataSaver' = 'high',
+  session?: YTMusicCookieSession | null
 ): Promise<ResolvedAudioCandidate> {
+  const hasSession = Boolean(session && Object.keys(session.cookies || {}).length > 0);
   const attempts = [
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false },
-    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false },
+    ...(hasSession ? [{ profile: INNERTUBE_PROFILES.webRemix, refreshVisitor: false, useSession: true }] : []),
+    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false, useSession: hasSession },
+    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false, useSession: hasSession },
   ];
   for (const attempt of attempts) {
     try {
@@ -132,7 +184,7 @@ export async function resolveDownloadableMP4Stream(
         'player',
         { videoId, contentCheckOk: true, racyCheckOk: true },
         attempt.profile,
-        null,
+        attempt.useSession ? session : null,
         attempt.refreshVisitor
       );
       const adaptive = (json?.streamingData?.adaptiveFormats || []) as any[];
