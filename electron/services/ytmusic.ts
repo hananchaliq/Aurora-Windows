@@ -189,7 +189,9 @@ export async function innerTubePost(
   };
   if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
 
-  if (session?.cookies) {
+  // Only attach browser Cookie + SAPISIDHASH auth headers to WEB InnerTube clients;
+  // native Apple/Android clients reject web SAPISIDHASH auth with HTTP 400.
+  if (session?.cookies && profile.clientName.startsWith('WEB')) {
     const allowedCookies = filterAllowedYTMusicCookies(session.cookies);
     const sapisid =
       allowedCookies.SAPISID ||

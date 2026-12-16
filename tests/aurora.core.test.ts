@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   curateNextTracks,
   extractVibeTags,
@@ -80,7 +80,17 @@ import {
   buildAllowedCookieHeader,
   extractYTMusicLyricsFromBrowse,
   filterAllowedYTMusicCookies,
+  INNERTUBE_PROFILES,
+  innerTubePost,
 } from '../electron/services/ytmusic';
+import {
+  clearStreamCache,
+  clearStreamCacheForVideo,
+  buildDownloadAttemptPlan,
+  buildStreamAttemptPlan,
+  parseStreamExpiryMs,
+  resolveAudioStream,
+} from '../electron/services/streamExtractor';
 import {
   JoinRateLimiter,
   parseAuroraDeepLink,
@@ -971,5 +981,298 @@ describe('Aurora Windows v1.5.0 Core Engine Tests', () => {
     expect(
       extractFirstName({ isSignedIn: true, profile: { displayName: '   ' } })
     ).toBeNull();
+  });
+
+  it('keeps native Apple InnerTube clients anonymous even when user is signed in (prevents HTTP 400)', () => {
+    const anonPlan = buildStreamAttemptPlan(false);
+    const authPlan = buildStreamAttemptPlan(true);
+    const dlAuthPlan = buildDownloadAttemptPlan(true);
+
+    expect(anonPlan.length).toBeGreaterThanOrEqual(4);
+    expect(anonPlan[0].profile.clientName).toBe('VISIONOS');
+    expect(anonPlan.every((a) => !a.useSession)).toBe(true);
+    expect(anonPlan.some((a) => a.profile.clientName === 'WEB_REMIX')).toBe(false);
+
+    // Signed-in plan MUST try anonymous VISIONOS / IOS_PRODUCER first and NEVER attach web cookies to them
+    expect(authPlan[0].profile.clientName).toBe('VISIONOS');
+    expect(authPlan[0].useSession).toBe(false);
+    for (const step of authPlan) {
+      if (step.profile.clientName !== 'WEB_REMIX') {
+        expect(step.useSession).toBe(false);
+      }
+    }
+    const lastAuth = authPlan[authPlan.length - 1];
+    expect(lastAuth.profile.clientName).toBe('WEB_REMIX');
+    expect(lastAuth.useSession).toBe(true);
+
+    // Download attempt plan shares the exact same safety invariant
+    expect(dlAuthPlan[0].profile.clientName).toBe('VISIONOS');
+    expect(dlAuthPlan[0].useSession).toBe(false);
+    expect(dlAuthPlan.filter((a) => a.useSession).every((a) => a.profile.clientName === 'WEB_REMIX')).toBe(true);
+  });
+
+  it('parses stream URL expire timestamps cleanly and caps cache TTL safely', () => {
+    const now = 1_700_000_000_000;
+    const oneHourLaterSec = Math.floor((now + 3600_000) / 1000);
+    const tenHoursLaterSec = Math.floor((now + 10 * 3600_000) / 1000);
+
+    expect(
+      parseStreamExpiryMs(`https://rr1---sn.googlevideo.com/videoplayback?expire=${oneHourLaterSec}`, now)
+    ).toBe(oneHourLaterSec * 1000);
+    // Capped to 3h max even if query param is 10h away
+    expect(
+      parseStreamExpiryMs(`https://rr1---sn.googlevideo.com/videoplayback?expire=${tenHoursLaterSec}`, now)
+    ).toBe(now + 3 * 3600_000);
+    // Invalid / missing / already-expired falls back cleanly
+    const alreadyExpiredSec = Math.floor((now - 60_000) / 1000);
+    expect(
+      parseStreamExpiryMs(`https://rr1---sn.googlevideo.com/videoplayback?expire=${alreadyExpiredSec}`, now)
+    ).toBe(now + 3 * 3600_000);
+    expect(parseStreamExpiryMs('https://rr1---sn.googlevideo.com/videoplayback', now)).toBe(
+      now + 3 * 3600_000
+    );
+    expect(parseStreamExpiryMs('not-a-url', now)).toBe(now + 3 * 3600_000);
+  });
+
+  it('strips web auth headers on native Apple clients in innerTubePost while preserving them on WEB_REMIX', async () => {
+    const fakeSession = {
+      cookies: { SAPISID: 'test_sapisid_value', SID: 'test_sid_value' },
+      updatedAt: Date.now(),
+    };
+    const capturedHeaders: Array<{ client: string; cookie: string | undefined; auth: string | undefined }> = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('sw.js_data') || url.includes('/watch?v=')) {
+        return new Response('{"VISITOR_DATA":"Cg1234567890abcdefgh"}', { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body || '{}'));
+      const headers = (init?.headers || {}) as Record<string, string>;
+      capturedHeaders.push({
+        client: String(body?.context?.client?.clientName || ''),
+        cookie: headers.Cookie,
+        auth: headers.Authorization,
+      });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      await innerTubePost('player', { videoId: 'tAcnQYvPl1s' }, INNERTUBE_PROFILES.visionOS01, fakeSession);
+      await innerTubePost('player', { videoId: 'tAcnQYvPl1s' }, INNERTUBE_PROFILES.webRemix, fakeSession);
+
+      expect(capturedHeaders[0]).toEqual({
+        client: 'VISIONOS',
+        cookie: undefined,
+        auth: undefined,
+      });
+      expect(capturedHeaders[1].client).toBe('WEB_REMIX');
+      expect(capturedHeaders[1].cookie).toContain('SAPISID=test_sapisid_value');
+      expect(capturedHeaders[1].auth).toMatch(/^SAPISIDHASH \d+_[a-f0-9]{40}$/);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('resolves playable audio stream when signed in without sending cookies to VISIONOS and supports per-video cache eviction', async () => {
+    clearStreamCache();
+    const fakeSession = {
+      cookies: { SAPISID: 'test_sapisid_value', SID: 'test_sid_value' },
+      updatedAt: Date.now(),
+    };
+    const seenPlayerCalls: Array<{ clientName: string; hasCookie: boolean; hasAuth: boolean }> = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('sw.js_data') || url.includes('/watch?v=')) {
+        return new Response('{"VISITOR_DATA":"Cg1234567890abcdefgh"}', { status: 200 });
+      }
+      if (url.includes('/youtubei/v1/player')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const headers = (init?.headers || {}) as Record<string, string>;
+        seenPlayerCalls.push({
+          clientName: String(body?.context?.client?.clientName || ''),
+          hasCookie: Boolean(headers.Cookie),
+          hasAuth: Boolean(headers.Authorization),
+        });
+        return new Response(
+          JSON.stringify({
+            playabilityStatus: { status: 'OK' },
+            videoDetails: { lengthSeconds: '112' },
+            streamingData: {
+              adaptiveFormats: [
+                {
+                  itag: 251,
+                  url: 'https://rr1---sn.googlevideo.com/videoplayback?itag=251&expire=1999999999',
+                  mimeType: 'audio/webm; codecs="opus"',
+                  bitrate: 134000,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('googlevideo.com/videoplayback')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 206 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    try {
+      const resolved = await resolveAudioStream('tAcnQYvPl1s', 'high', true, fakeSession);
+      expect(resolved.badge).toBe('OPUS 134K');
+      expect(resolved.userAgent).toBe(INNERTUBE_PROFILES.visionOS01.userAgent);
+      expect(seenPlayerCalls.length).toBe(1);
+      expect(seenPlayerCalls[0]).toEqual({
+        clientName: 'VISIONOS',
+        hasCookie: false,
+        hasAuth: false,
+      });
+
+      // Second call uses cache without hitting player endpoint again
+      await resolveAudioStream('tAcnQYvPl1s', 'high', false, fakeSession);
+      expect(seenPlayerCalls.length).toBe(1);
+
+      // Per-video cache eviction forces fresh resolution on next call
+      clearStreamCacheForVideo('tAcnQYvPl1s');
+      await resolveAudioStream('tAcnQYvPl1s', 'high', false, fakeSession);
+      expect(seenPlayerCalls.length).toBe(2);
+    } finally {
+      fetchMock.mockRestore();
+      clearStreamCache();
+    }
+  });
+
+  it('bounds AuroraAudioEngine auto-retry to 1x on media error without infinite loop on play events', async () => {
+    const prevWindow = (globalThis as any).window;
+    const prevAudio = (globalThis as any).Audio;
+    const prevLocalStorage = (globalThis as any).localStorage;
+
+    const listeners = new Map<string, Set<() => void>>();
+    let srcAttr: string | null = null;
+    const fakeAudio = {
+      crossOrigin: '',
+      preload: 'auto',
+      volume: 1,
+      playbackRate: 1,
+      currentTime: 0,
+      duration: 120,
+      readyState: 0,
+      paused: true,
+      get src() {
+        return srcAttr ?? '';
+      },
+      set src(v: string) {
+        srcAttr = v;
+      },
+      getAttribute(name: string) {
+        return name === 'src' ? srcAttr : null;
+      },
+      removeAttribute(name: string) {
+        if (name === 'src') srcAttr = null;
+      },
+      load() {},
+      pause() {
+        this.paused = true;
+      },
+      play: vi.fn(async function (this: any) {
+        this.paused = false;
+        // HTML5 spec queues 'play' immediately when paused->false BEFORE audio buffers!
+        for (const fn of listeners.get('play') || []) fn();
+      }),
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    const fire = (type: string) => {
+      for (const fn of listeners.get(type) || []) fn();
+    };
+
+    const resolveStream = vi.fn(async (_id: string, _q: string, force: boolean) => ({
+      streamUrl: `http://127.0.0.1:43210/proxy/sec/stream/${force ? 'fresh' : 'initial'}`,
+      durationSeconds: 120,
+      bitrate: 134000,
+      badge: 'OPUS 134K',
+      isOffline: false,
+    }));
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    (globalThis as any).Audio = function MockAudio() {
+      return fakeAudio;
+    };
+    (globalThis as any).window = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      auroraAPI: {
+        onMediaKey: () => () => {},
+        yt: {
+          resolveStream,
+          getNext: vi.fn(async () => []),
+        },
+        lyrics: {
+          fetch: vi.fn(async () => null),
+          sponsorBlock: vi.fn(async () => []),
+        },
+        sync: {
+          onStateChanged: () => () => {},
+          onRemoteSync: () => () => {},
+          broadcast: vi.fn(async () => {}),
+        },
+      },
+    };
+
+    let engine: { playTrack: (...a: any[]) => Promise<void>; getSnapshot: () => any; dispose: () => void } | null = null;
+    try {
+      vi.resetModules();
+      const { AuroraAudioEngine } = await import('../src/core/audioEngine');
+      engine = new AuroraAudioEngine();
+      const track = makeTrack('tAcnQYvPl1s', 'MONTAGEM ELDER', 'dj Samir', 112);
+      await engine.playTrack(track, [track], 'search');
+      expect(resolveStream).toHaveBeenCalledTimes(1);
+      expect(engine.getSnapshot().playbackError).toBeNull();
+
+      // 1) Spurious error while src is cleared MUST be ignored
+      fakeAudio.removeAttribute('src');
+      fire('error');
+      expect(resolveStream).toHaveBeenCalledTimes(1);
+      expect(engine.getSnapshot().playbackError).toBeNull();
+
+      // 2) First real media error triggers exactly 1 silent force-refresh retry
+      fakeAudio.src = 'http://127.0.0.1:43210/proxy/sec/stream/initial';
+      fire('error');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(resolveStream).toHaveBeenCalledTimes(2);
+      expect(resolveStream).toHaveBeenLastCalledWith('tAcnQYvPl1s', 'high', true);
+
+      // 3) Second media error AFTER 'play' fired (without 'playing') MUST NOT retry again (no infinite loop!)
+      fire('error');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(resolveStream).toHaveBeenCalledTimes(2);
+      expect(engine.getSnapshot().playbackError).toBeTruthy();
+
+      // 4) Once real playback resumes ('playing' event), retry budget resets cleanly
+      fire('playing');
+      fire('error');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(resolveStream).toHaveBeenCalledTimes(3);
+    } finally {
+      engine?.dispose();
+      (globalThis as any).window = prevWindow;
+      (globalThis as any).Audio = prevAudio;
+      (globalThis as any).localStorage = prevLocalStorage;
+    }
   });
 });

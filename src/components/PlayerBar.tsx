@@ -252,6 +252,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               <button
                 type="button"
                 onClick={onRetryStream}
+                title={playbackError}
                 className="mt-0.5 text-[11px] text-[#6bdcff] hover:underline flex items-center gap-1"
               >
                 <RefreshCw className="w-2.5 h-2.5" />

@@ -285,6 +285,8 @@ export class AuroraAudioEngine {
   private playGeneration = 0;
   private playRequestGeneration = 0;
   private hydrateGeneration = 0;
+  private streamAutoRetryTrackId: string | null = null;
+  private streamAutoRetryCount = 0;
   private seekResumePlaying = false;
   private pendingSeekSeconds: number | null = null;
   private pendingRemoteSyncTarget: {
@@ -892,6 +894,12 @@ export class AuroraAudioEngine {
       this.broadcastSyncIfHost();
     });
 
+    this.addAudioListener('playing', () => {
+      // Only reset auto-retry budget once media frames are buffered and actual playback begins
+      this.streamAutoRetryTrackId = null;
+      this.streamAutoRetryCount = 0;
+    });
+
     this.addAudioListener('pause', () => {
       this.lastTickTimestamp = 0;
       this.cancelPendingCrossfade();
@@ -932,13 +940,27 @@ export class AuroraAudioEngine {
     });
 
     this.addAudioListener('error', () => {
-      if (!this.state.currentTrack) return;
+      const track = this.state.currentTrack;
+      if (!track || !this.audio.getAttribute('src')) return;
       this.cancelPendingCrossfade();
+      // Silent 1x auto-recovery for stale preloaded tickets or transient CDN/proxy errors
+      const attempts = this.streamAutoRetryTrackId === track.id ? this.streamAutoRetryCount : 0;
+      if (window.auroraAPI && attempts < 1) {
+        this.streamAutoRetryTrackId = track.id;
+        this.streamAutoRetryCount = attempts + 1;
+        this.preloadedStreams.delete(track.id);
+        const resumeSec =
+          Number.isFinite(this.audio.currentTime) && this.audio.currentTime > 1
+            ? this.audio.currentTime
+            : this.pendingSeekSeconds;
+        void this.loadAndStartTrack(track, true, resumeSec);
+        return;
+      }
       this.setMediaSessionPlaybackState('paused');
       this.emit({
         isPlaying: false,
         isLoadingStream: false,
-        playbackError: 'Stream gagal dimuat. Klik Muat ulang stream untuk mencoba lagi.',
+        playbackError: 'Stream gagal dimuat. Klik Coba putar ulang untuk memuat stream baru.',
       });
     });
 
@@ -1411,6 +1433,8 @@ export class AuroraAudioEngine {
       nextQueue.findIndex((t) => t.id === track.id)
     );
 
+    this.streamAutoRetryTrackId = null;
+    this.streamAutoRetryCount = 0;
     this.emit({
       currentTrack: track,
       queue: nextQueue,
@@ -1539,11 +1563,13 @@ export class AuroraAudioEngine {
     this.emit({ isLoadingStream: true, isPlaying: false, playbackError: null });
     void this.fetchLyricsAndSponsorBlock(track, gen);
 
+    let usedPreloadedCache = false;
     try {
       const cached = !forceRefresh ? this.preloadedStreams.get(track.id) : undefined;
       let resolved: PreloadedStreamEntry;
       if (cached && cached.expiresAt > Date.now()) {
         resolved = cached;
+        usedPreloadedCache = true;
       } else {
         const info = await api.yt.resolveStream(track.id, this.state.quality, forceRefresh);
         if (gen !== this.playGeneration) return;
@@ -1615,6 +1641,14 @@ export class AuroraAudioEngine {
       this.broadcastSyncIfHost();
     } catch (err) {
       if (gen !== this.playGeneration) return;
+      const attempts = this.streamAutoRetryTrackId === track.id ? this.streamAutoRetryCount : 0;
+      if (usedPreloadedCache && !forceRefresh && attempts < 1) {
+        this.streamAutoRetryTrackId = track.id;
+        this.streamAutoRetryCount = attempts + 1;
+        this.preloadedStreams.delete(track.id);
+        await this.loadAndStartTrack(track, true, initialSeekSeconds, fromCrossfade);
+        return;
+      }
       this.emit({
         isLoadingStream: false,
         isPlaying: false,
@@ -1726,6 +1760,8 @@ export class AuroraAudioEngine {
 
   public retryCurrentStream(): void {
     if (this.state.currentTrack) {
+      this.streamAutoRetryTrackId = null;
+      this.streamAutoRetryCount = 0;
       this.preloadedStreams.delete(this.state.currentTrack.id);
       void this.loadAndStartTrack(this.state.currentTrack, true);
     }
@@ -1826,6 +1862,8 @@ export class AuroraAudioEngine {
     }
     const target = this.state.queue[nextIdx];
     if (!target) return;
+    this.streamAutoRetryTrackId = null;
+    this.streamAutoRetryCount = 0;
     this.recentlyPlayedSessionIDs.add(target.id);
     this.emit({
       currentTrack: target,
@@ -1856,6 +1894,8 @@ export class AuroraAudioEngine {
         : this.state.queue.length - 1;
     const target = this.state.queue[prevIdx];
     if (!target) return;
+    this.streamAutoRetryTrackId = null;
+    this.streamAutoRetryCount = 0;
     this.emit({
       currentTrack: target,
       currentIndex: prevIdx,
@@ -1871,6 +1911,8 @@ export class AuroraAudioEngine {
     this.cancelPendingCrossfade();
     const target = this.state.queue[index];
     if (!target) return;
+    this.streamAutoRetryTrackId = null;
+    this.streamAutoRetryCount = 0;
     this.recentlyPlayedSessionIDs.add(target.id);
     this.emit({
       currentTrack: target,

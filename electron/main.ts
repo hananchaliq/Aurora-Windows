@@ -17,7 +17,7 @@ import {
   setLikeStatus,
   writeAuroraSyncVault,
 } from './services/ytmusic';
-import { clearStreamCache, resolveAudioStream } from './services/streamExtractor';
+import { clearStreamCache, clearStreamCacheForVideo, resolveAudioStream } from './services/streamExtractor';
 import { fetchLyrics, fetchSponsorBlockSegments, translateLines } from './services/lyrics';
 import { fetchSpotifyPreview, matchSpotifySeedsToYTMusic } from './services/spotifyImport';
 import {
@@ -57,6 +57,7 @@ let offlineService: OfflineStorageService;
 let listenTogether: ListenTogetherService;
 
 interface ProxyStreamTicket {
+  videoId: string;
   url: string;
   userAgent: string;
   mimeType: string;
@@ -265,7 +266,9 @@ function startLocalAudioProxy(): Promise<number> {
           }
           const stream = fs.createReadStream(localPath, { start: parsed.start, end: parsed.end });
           stream.on('error', () => res.destroy());
-          req.on('close', () => stream.destroy());
+          res.on('close', () => {
+            if (!res.writableEnded) stream.destroy();
+          });
           stream.pipe(res);
         } else {
           res.writeHead(200, {
@@ -279,7 +282,9 @@ function startLocalAudioProxy(): Promise<number> {
           }
           const stream = fs.createReadStream(localPath);
           stream.on('error', () => res.destroy());
-          req.on('close', () => stream.destroy());
+          res.on('close', () => {
+            if (!res.writableEnded) stream.destroy();
+          });
           stream.pipe(res);
         }
         return;
@@ -346,7 +351,9 @@ function startLocalAudioProxy(): Promise<number> {
         prefetchStreamToRam(ticketId, ticket);
 
         const ac = new AbortController();
-        req.on('close', () => ac.abort());
+        res.on('close', () => {
+          if (!res.writableEnded) ac.abort();
+        });
         try {
           const upstreamHeaders: Record<string, string> = {
             'User-Agent': ticket.userAgent,
@@ -359,6 +366,11 @@ function startLocalAudioProxy(): Promise<number> {
             headers: upstreamHeaders,
             signal: ac.signal,
           });
+          if (upstream.status === 403 || upstream.status === 410) {
+            streamTickets.delete(ticketId);
+            purgeTicketResources(ticketId);
+            clearStreamCacheForVideo(ticket.videoId);
+          }
           const outHeaders: Record<string, string> = {
             'Content-Type': upstream.headers.get('content-type') || ticket.mimeType || 'audio/mp4',
             'Accept-Ranges': 'bytes',
@@ -375,7 +387,9 @@ function startLocalAudioProxy(): Promise<number> {
           }
           const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
           nodeStream.on('error', () => res.destroy());
-          req.on('close', () => nodeStream.destroy());
+          res.on('close', () => {
+            if (!res.writableEnded) nodeStream.destroy();
+          });
           nodeStream.pipe(res);
         } catch {
           if (!res.headersSent) {
@@ -621,6 +635,7 @@ function registerIPC() {
     );
     const ticketId = `${cleanId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     streamTickets.set(ticketId, {
+      videoId: cleanId,
       url: candidate.url,
       userAgent: candidate.userAgent,
       mimeType: candidate.mimeType,

@@ -3,6 +3,7 @@ import {
   buildAllowedCookieHeader,
   INNERTUBE_PROFILES,
   innerTubePost,
+  type InnerTubeProfile,
   type YTMusicCookieSession,
 } from './ytmusic';
 
@@ -16,21 +17,71 @@ export interface ResolvedAudioCandidate {
   badge: string;
 }
 
+export interface StreamAttempt {
+  profile: InnerTubeProfile;
+  refreshVisitor: boolean;
+  useSession: boolean;
+}
+
+const DEFAULT_STREAM_TTL_MS = 3 * 3600_000;
 const streamCache = new Map<string, ResolvedAudioCandidate>();
 
-async function verifyStreamReachable(url: string, userAgent: string): Promise<boolean> {
+/**
+ * Builds the InnerTube client cascade for audio stream extraction.
+ * Native Apple clients (VISIONOS / IOS_PRODUCER) MUST run anonymously (`useSession: false`)
+ * because YouTube rejects browser Cookie + SAPISIDHASH headers on non-WEB clients with HTTP 400.
+ * Authenticated `WEB_REMIX` runs strictly as a fallback when anonymous native clients fail
+ * (e.g., age-restricted or account-gated tracks).
+ */
+export function buildStreamAttemptPlan(hasSession: boolean): StreamAttempt[] {
+  const attempts: StreamAttempt[] = [
+    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false, useSession: false },
+    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: true, useSession: false },
+    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false, useSession: false },
+    { profile: INNERTUBE_PROFILES.iosProducer, refreshVisitor: false, useSession: false },
+  ];
+  if (hasSession) {
+    attempts.push({ profile: INNERTUBE_PROFILES.webRemix, refreshVisitor: false, useSession: true });
+  }
+  return attempts;
+}
+
+export function buildDownloadAttemptPlan(hasSession: boolean): StreamAttempt[] {
+  return buildStreamAttemptPlan(hasSession);
+}
+
+export function parseStreamExpiryMs(url: string, now = Date.now()): number {
+  const fallback = now + DEFAULT_STREAM_TTL_MS;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const parsed = new URL(url);
+    const raw = parsed.searchParams.get('expire');
+    if (!raw) return fallback;
+    const expireSec = Number(raw);
+    if (!Number.isFinite(expireSec) || expireSec <= 0) return fallback;
+    const expireMs = expireSec * 1000;
+    if (expireMs <= now + 60_000) return fallback;
+    return Math.min(fallback, expireMs);
+  } catch {
+    return fallback;
+  }
+}
+
+async function verifyStreamReachable(url: string, userAgent: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
     const res = await fetch(url, {
       method: 'GET',
       headers: { 'User-Agent': userAgent, Range: 'bytes=0-1023' },
       signal: controller.signal,
     });
-    clearTimeout(timer);
-    return res.status === 200 || res.status === 206;
+    const ok = res.status === 200 || res.status === 206;
+    void res.body?.cancel().catch(() => undefined);
+    return ok;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -47,14 +98,7 @@ export async function resolveAudioStream(
     return cached;
   }
 
-  const attempts = [
-    ...(hasSession ? [{ profile: INNERTUBE_PROFILES.webRemix, refreshVisitor: false, useSession: true }] : []),
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false, useSession: hasSession },
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: true, useSession: hasSession },
-    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false, useSession: hasSession },
-    { profile: INNERTUBE_PROFILES.iosProducer, refreshVisitor: false, useSession: hasSession },
-  ];
-
+  const attempts = buildStreamAttemptPlan(hasSession);
   let lastReason = 'Stream audio tidak tersedia.';
 
   for (const attempt of attempts) {
@@ -97,7 +141,8 @@ export async function resolveAudioStream(
           picked = opusBest || mp4Best || audioCandidates[audioCandidates.length - 1];
         }
       } else {
-        picked = formats.find((f) => typeof f.url === 'string' && (f.mimeType || '').includes('mp4')) || formats[0];
+        const directFormats = formats.filter((f) => typeof f.url === 'string');
+        picked = directFormats.find((f) => (f.mimeType || '').includes('mp4')) || directFormats[0];
       }
 
       if (!picked?.url) continue;
@@ -114,7 +159,7 @@ export async function resolveAudioStream(
         bitrate: picked.bitrate || 128000,
         userAgent: attempt.profile.userAgent,
         durationSeconds: lengthSeconds > 5 ? lengthSeconds : approxDur,
-        expiresAt: Date.now() + 3 * 3600_000,
+        expiresAt: parseStreamExpiryMs(picked.url),
         badge: isOpus ? `OPUS ${kbps}K` : `AAC ${kbps}K`,
       };
       streamCache.set(key, result);
@@ -129,7 +174,7 @@ export async function resolveAudioStream(
       const cookieHeader = buildAllowedCookieHeader(session!.cookies);
       const yt = await Innertube.create({
         cookie: cookieHeader,
-        retrieve_player: true,
+        retrieve_player: false,
         generate_session_locally: true,
       });
       const info = await yt.getBasicInfo(videoId);
@@ -137,19 +182,20 @@ export async function resolveAudioStream(
         type: 'audio',
         quality: quality === 'dataSaver' ? 'worst' : 'best',
       });
-      const decipheredUrl = await format.decipher(yt.session.player);
-      if (decipheredUrl) {
-        const ok = await verifyStreamReachable(decipheredUrl, INNERTUBE_PROFILES.webRemix.userAgent);
+      // Only use direct URLs without invoking unsafe remote JS eval in the Electron main process
+      const directUrl = typeof format?.url === 'string' && format.url.length > 0 ? format.url : null;
+      if (directUrl) {
+        const ok = await verifyStreamReachable(directUrl, INNERTUBE_PROFILES.webRemix.userAgent);
         if (ok) {
           const kbps = Math.max(48, Math.round((format.bitrate || 128000) / 1000));
           const isOpus = String(format.mime_type || '').includes('opus');
           const result: ResolvedAudioCandidate = {
-            url: decipheredUrl,
+            url: directUrl,
             mimeType: format.mime_type || 'audio/mp4',
             bitrate: format.bitrate || 128000,
             userAgent: INNERTUBE_PROFILES.webRemix.userAgent,
             durationSeconds: info.basic_info?.duration || undefined,
-            expiresAt: Date.now() + 3 * 3600_000,
+            expiresAt: parseStreamExpiryMs(directUrl),
             badge: isOpus ? `OPUS ${kbps}K` : `AAC ${kbps}K`,
           };
           streamCache.set(key, result);
@@ -157,7 +203,10 @@ export async function resolveAudioStream(
         }
       }
     } catch (e: any) {
-      lastReason = e?.message || lastReason;
+      const msg = typeof e?.message === 'string' ? e.message : '';
+      if (msg && !/no valid url to decipher|javascript evaluator/i.test(msg)) {
+        lastReason = msg;
+      }
     }
   }
 
@@ -173,11 +222,7 @@ export async function resolveDownloadableMP4Stream(
   session?: YTMusicCookieSession | null
 ): Promise<ResolvedAudioCandidate> {
   const hasSession = Boolean(session && Object.keys(session.cookies || {}).length > 0);
-  const attempts = [
-    ...(hasSession ? [{ profile: INNERTUBE_PROFILES.webRemix, refreshVisitor: false, useSession: true }] : []),
-    { profile: INNERTUBE_PROFILES.visionOS01, refreshVisitor: false, useSession: hasSession },
-    { profile: INNERTUBE_PROFILES.visionOS102, refreshVisitor: false, useSession: hasSession },
-  ];
+  const attempts = buildDownloadAttemptPlan(hasSession);
   for (const attempt of attempts) {
     try {
       const json: any = await innerTubePost(
@@ -187,27 +232,41 @@ export async function resolveDownloadableMP4Stream(
         attempt.useSession ? session : null,
         attempt.refreshVisitor
       );
+      if (json?.playabilityStatus?.status && json.playabilityStatus.status !== 'OK') {
+        continue;
+      }
       const adaptive = (json?.streamingData?.adaptiveFormats || []) as any[];
       const mp4s = adaptive
         .filter((f) => typeof f.url === 'string' && String(f.mimeType || '').startsWith('audio/mp4'))
         .sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
       const picked = quality === 'dataSaver' ? mp4s[0] : mp4s[mp4s.length - 1];
       if (picked?.url) {
+        const ok = await verifyStreamReachable(picked.url, attempt.profile.userAgent);
+        if (!ok) continue;
         return {
           url: picked.url,
           mimeType: picked.mimeType,
           bitrate: picked.bitrate || 128000,
           userAgent: attempt.profile.userAgent,
           durationSeconds: parseFloat(json?.videoDetails?.lengthSeconds || '0') || undefined,
-          expiresAt: Date.now() + 3 * 3600_000,
+          expiresAt: parseStreamExpiryMs(picked.url),
           badge: 'M4A',
         };
       }
     } catch {
-      // Fallback
+      // Fallback to next client
     }
   }
-  return resolveAudioStream(videoId, quality, false);
+  return resolveAudioStream(videoId, quality, false, session);
+}
+
+export function clearStreamCacheForVideo(videoId: string) {
+  const prefix = `${videoId}_`;
+  for (const key of streamCache.keys()) {
+    if (key.startsWith(prefix)) {
+      streamCache.delete(key);
+    }
+  }
 }
 
 export function clearStreamCache() {
