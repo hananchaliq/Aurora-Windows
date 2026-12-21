@@ -33,8 +33,6 @@ import {
 } from '../types/music';
 import {
   AURORA_SPRINGS,
-  BeatReactiveGlow,
-  LiveAudioVisualizerBars,
   MarqueeText,
   TactileBounceButton,
 } from './AuroraMotion';
@@ -116,12 +114,18 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
 
   const [hoverSeek, setHoverSeek] = useState<{ xPct: number; sec: number } | null>(null);
   const scrubberRef = useRef<HTMLDivElement>(null);
+  const scrubRafRef = useRef<number | null>(null);
+  const pendingScrubSecRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
+      if (scrubRafRef.current !== null) {
+        window.cancelAnimationFrame(scrubRafRef.current);
+        scrubRafRef.current = null;
+      }
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
-        onCommitSeekRef.current(currentTimeRef.current);
+        onCommitSeekRef.current(pendingScrubSecRef.current ?? currentTimeRef.current);
       }
     };
   }, []);
@@ -143,6 +147,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     isDraggingRef.current = true;
     setIsDraggingBar(true);
     const { sec } = computeSeekFromClientX(e.clientX);
+    pendingScrubSecRef.current = sec;
     onBeginSeek(sec);
   };
 
@@ -150,7 +155,15 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     const info = computeSeekFromClientX(e.clientX);
     setHoverSeek(info);
     if (isDraggingRef.current) {
-      onBeginSeek(info.sec);
+      pendingScrubSecRef.current = info.sec;
+      if (scrubRafRef.current === null) {
+        scrubRafRef.current = window.requestAnimationFrame(() => {
+          scrubRafRef.current = null;
+          if (isDraggingRef.current && pendingScrubSecRef.current !== null) {
+            onBeginSeek(pendingScrubSecRef.current);
+          }
+        });
+      }
     }
   };
 
@@ -158,10 +171,15 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (scrubRafRef.current !== null) {
+      window.cancelAnimationFrame(scrubRafRef.current);
+      scrubRafRef.current = null;
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     const { sec } = computeSeekFromClientX(e.clientX);
+    pendingScrubSecRef.current = null;
     onCommitSeek(sec);
   };
 
@@ -169,10 +187,16 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (scrubRafRef.current !== null) {
+      window.cancelAnimationFrame(scrubRafRef.current);
+      scrubRafRef.current = null;
+    }
     if (e && e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    onCommitSeek(currentTime);
+    const target = pendingScrubSecRef.current ?? currentTime;
+    pendingScrubSecRef.current = null;
+    onCommitSeek(target);
   };
 
   const art = track ? upgradeArtworkURL(track.thumbnailURL, track.id) : '';
@@ -185,53 +209,28 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const scrubberActive = isDraggingBar || isHoveringBar;
 
   return (
-    <footer className="relative h-[82px] shrink-0 border-t border-white/[0.08] bg-[#0a0b10]/[0.94] backdrop-blur-2xl px-4 flex items-center z-40 overflow-hidden">
-      {/* Subtle beat-reactive ambient glow along player bar (0% overhead when paused) */}
-      <BeatReactiveGlow
-        isPlaying={isPlaying}
-        color="rgba(76, 201, 240, 0.22)"
-        intensity={0.55}
-        className="absolute -left-8 -top-12 w-72 h-36 rounded-full blur-3xl"
-      />
-      <div className="relative z-10 w-full grid grid-cols-[minmax(220px,1fr)_minmax(340px,1.55fr)_minmax(240px,1fr)] items-center gap-4">
-        {/* LEFT: Track info (mini-cover + real beat-reactive 4-bar waveform + iOS MarqueeText + spring Heart) */}
+    <footer className="relative h-[84px] shrink-0 border-t border-white/[0.07] bg-[#0b0c10] px-4 flex items-center z-40">
+      <div className="relative z-10 w-full grid grid-cols-[minmax(200px,1fr)_minmax(310px,1.45fr)_minmax(240px,1fr)] items-center gap-3">
+        {/* LEFT: Clean crisp artwork + title/artist + Like */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="relative shrink-0">
-            <BeatReactiveGlow
-              isPlaying={isPlaying}
-              color="rgba(107, 220, 255, 0.38)"
-              intensity={0.7}
-              className="absolute -inset-2 rounded-[14px] blur-md"
-            />
-            <TactileBounceButton
-              pressedScale={0.93}
-              hoverScale={1.04}
-              disabled={!track}
-              onClick={onOpenFullPlayer}
-              aria-label="Buka Pemutar Penuh"
-              className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#18191e] border border-white/[0.10] shrink-0 group disabled:cursor-default"
-              title="Buka Pemutar Penuh"
-            >
-              {art ? (
-                <img src={art} alt={track?.title || 'Artwork'} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-white/30 text-sm">♪</div>
-              )}
-              {track && (
-                <div className="absolute right-1 bottom-1 px-1 py-0.5 rounded-[5px] bg-black/72 backdrop-blur-sm flex items-center justify-center group-hover:opacity-0 transition-opacity">
-                  <LiveAudioVisualizerBars
-                    isPlaying={isPlaying}
-                    barCount={4}
-                    barWidth={2}
-                    maxHeight={10}
-                  />
-                </div>
-              )}
-              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                <Maximize2 className="w-4 h-4 text-white" />
-              </div>
-            </TactileBounceButton>
-          </div>
+          <TactileBounceButton
+            pressedScale={0.93}
+            hoverScale={1.03}
+            disabled={!track}
+            onClick={onOpenFullPlayer}
+            aria-label="Buka Pemutar Penuh"
+            className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#121319] aurora-artwork-ring shrink-0 group disabled:cursor-default"
+            title="Buka Pemutar Penuh"
+          >
+            {art ? (
+              <img src={art} alt={track?.title || 'Artwork'} className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-white/40 text-sm">♪</div>
+            )}
+            <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+              <Maximize2 className="w-4 h-4 text-white" />
+            </div>
+          </TactileBounceButton>
 
           <div className="min-w-0 flex-1">
             <button
@@ -242,10 +241,10 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             >
               <MarqueeText
                 text={track?.title || 'Belum ada lagu diputar'}
-                className="text-[13.5px] font-semibold text-white"
+                className="text-[14px] font-semibold text-white/[0.94]"
               />
             </button>
-            <div className="text-[12px] text-white/60 truncate">
+            <div className="text-[12.5px] text-white/[0.64] truncate">
               {track?.artist || 'Pilih lagu dari Beranda atau Cari'}
             </div>
             {playbackError && (
@@ -253,9 +252,9 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 type="button"
                 onClick={onRetryStream}
                 title={playbackError}
-                className="mt-0.5 text-[11px] text-[#6bdcff] hover:underline flex items-center gap-1"
+                className="mt-0.5 text-[12px] text-[#4cc9f0] hover:underline flex items-center gap-1"
               >
-                <RefreshCw className="w-2.5 h-2.5" />
+                <RefreshCw className="w-3 h-3" />
                 <span>Coba putar ulang</span>
               </button>
             )}
@@ -265,7 +264,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             <TactileBounceButton
               onClick={onToggleLike}
               className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                isLiked ? 'text-[#ff578a]' : 'text-white/55 hover:text-white'
+                isLiked ? 'text-[#fa2d55]' : 'text-white/[0.60] hover:text-white'
               }`}
               title={isLiked ? 'Hapus dari Disukai' : 'Sukai Lagu'}
               aria-label={isLiked ? 'Hapus dari Disukai' : 'Sukai Lagu'}
@@ -276,7 +275,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 animate={isLiked ? { scale: [1, 1.32, 0.92, 1] } : { scale: 1 }}
                 transition={AURORA_SPRINGS.heartBurst}
               >
-                <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-[#ff578a]' : ''}`} />
+                <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-[#fa2d55]' : ''}`} />
               </motion.span>
             </TactileBounceButton>
           )}
@@ -402,7 +401,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           </div>
 
           <div className="w-full flex items-center gap-2.5">
-            <span className="font-mono-num text-[11px] text-white/50 w-9 text-right">
+            <span className="font-mono-num text-[12px] text-white/[0.62] w-10 text-right">
               {formatDuration(currentTime)}
             </span>
 
@@ -482,20 +481,20 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               />
             </div>
 
-            <span className="font-mono-num text-[11px] text-white/50 w-10">
+            <span className="font-mono-num text-[12px] text-white/[0.62] w-11">
               -{formatDuration(remaining)}
             </span>
           </div>
         </div>
 
-        {/* RIGHT: Exact Aurora-iOS utility controls + volume */}
-        <div className="flex items-center justify-end gap-1 min-w-0">
+        {/* RIGHT: Breathable utility controls + volume for 1024px+ */}
+        <div className="flex items-center justify-end gap-0.5 xl:gap-1 min-w-0">
           <TactileBounceButton
             onClick={() => onOpenPanelTab('lyrics')}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               rightPanelOpen && rightPanelTab === 'lyrics'
-                ? 'text-[#6bdcff] bg-white/[0.08]'
-                : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+                ? 'text-[#4cc9f0] bg-white/[0.08]'
+                : 'text-white/[0.64] hover:text-white hover:bg-white/[0.06]'
             }`}
             title="Lirik & Chord"
             aria-label="Lirik & Chord"
@@ -504,20 +503,24 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           </TactileBounceButton>
 
           <TactileBounceButton
-            onClick={onOpenPoster}
-            className="w-8 h-8 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
-            title="Buat Poster 3D"
-            aria-label="Buat Poster 3D"
+            onClick={() => onOpenPanelTab('queue')}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+              rightPanelOpen && rightPanelTab === 'queue'
+                ? 'text-[#4cc9f0] bg-white/[0.08]'
+                : 'text-white/[0.64] hover:text-white hover:bg-white/[0.06]'
+            }`}
+            title="Antrean (Q)"
+            aria-label="Antrean"
           >
-            <ImageIcon className="w-[16px] h-[16px]" />
+            <ListMusic className="w-[16px] h-[16px]" />
           </TactileBounceButton>
 
           <TactileBounceButton
             onClick={() => onOpenPanelTab('sync')}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               rightPanelOpen && rightPanelTab === 'sync'
-                ? 'text-[#6bdcff] bg-white/[0.08]'
-                : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+                ? 'text-[#4cc9f0] bg-white/[0.08]'
+                : 'text-white/[0.64] hover:text-white hover:bg-white/[0.06]'
             }`}
             title="Dengar Bersama"
             aria-label="Dengar Bersama"
@@ -527,25 +530,34 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
 
           <TactileBounceButton
             onClick={onOpenAudioFX}
-            className="w-8 h-8 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-lg text-white/[0.64] hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
             title="Atur Suara & Efek"
             aria-label="Atur Suara & Efek"
           >
             <Sliders className="w-[16px] h-[16px]" />
           </TactileBounceButton>
 
+          <TactileBounceButton
+            onClick={onOpenPoster}
+            className="hidden xl:flex w-8 h-8 rounded-lg text-white/[0.64] hover:text-white hover:bg-white/[0.06] items-center justify-center transition-colors"
+            title="Buat Poster 3D"
+            aria-label="Buat Poster 3D"
+          >
+            <ImageIcon className="w-[16px] h-[16px]" />
+          </TactileBounceButton>
+
           {track && (
             <TactileBounceButton
               onClick={onDownloadOffline}
               disabled={isOffline || isDownloading}
-              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                isOffline ? 'text-[#47ebad]' : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+              className={`hidden xl:flex w-8 h-8 rounded-lg items-center justify-center transition-colors ${
+                isOffline ? 'text-[#4be3ac]' : 'text-white/[0.64] hover:text-white hover:bg-white/[0.06]'
               }`}
               title={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
               aria-label={isOffline ? 'Tersimpan Offline' : 'Simpan Offline'}
             >
               {isDownloading ? (
-                <Loader2 className="w-[15px] h-[15px] animate-spin text-[#6bdcff]" />
+                <Loader2 className="w-[15px] h-[15px] animate-spin text-[#4cc9f0]" />
               ) : isOffline ? (
                 <Check className="w-[16px] h-[16px]" />
               ) : (
@@ -554,23 +566,10 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             </TactileBounceButton>
           )}
 
-          <TactileBounceButton
-            onClick={() => onOpenPanelTab('queue')}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-              rightPanelOpen && rightPanelTab === 'queue'
-                ? 'text-[#6bdcff] bg-white/[0.08]'
-                : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
-            }`}
-            title="Antrean (Q)"
-            aria-label="Antrean"
-          >
-            <ListMusic className="w-[16px] h-[16px]" />
-          </TactileBounceButton>
-
-          <div className="flex items-center gap-2 ml-1.5 mr-1 shrink-0">
+          <div className="flex items-center gap-1.5 ml-1.5 mr-0.5 shrink-0">
             <TactileBounceButton
               onClick={onToggleMute}
-              className="text-white/60 hover:text-white transition-colors shrink-0"
+              className="text-white/[0.64] hover:text-white transition-colors shrink-0"
               title={isMuted ? 'Bunyikan (M)' : 'Bisukan (M)'}
               aria-label={isMuted ? 'Bunyikan' : 'Bisukan'}
             >
@@ -583,7 +582,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               step={0.01}
               value={isMuted ? 0 : volume}
               onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-              className="aurora-slider w-[76px] min-w-0 shrink-0"
+              className="aurora-slider w-[68px] xl:w-[80px] min-w-0 shrink-0"
               aria-label="Volume"
             />
           </div>
@@ -591,7 +590,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           <TactileBounceButton
             disabled={!track}
             onClick={onOpenFullPlayer}
-            className="w-8 h-8 shrink-0 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] flex items-center justify-center disabled:opacity-40 transition-colors"
+            className="w-8 h-8 shrink-0 rounded-lg text-white/[0.64] hover:text-white hover:bg-white/[0.06] flex items-center justify-center disabled:opacity-40 transition-colors"
             title="Layar Penuh (F)"
             aria-label="Layar Penuh"
           >

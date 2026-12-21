@@ -92,7 +92,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCheckUpdateManual,
   onOpenUpdateDownload,
 }) => {
-  const [appVersion, setAppVersion] = useState<string>(window.auroraAPI?.version || '1.5.0');
+  const [appVersion, setAppVersion] = useState<string>(window.auroraAPI?.version || '1.6.0');
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
   const [closeToTray, setCloseToTray] = useState<boolean>(false);
@@ -260,18 +260,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         pressedScale={0.95}
         hoverLift={0}
         onClick={onBack}
-        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[13px] font-semibold text-white"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Kamu</span>
       </TactileGlassButton>
 
-      <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Pengaturan</h1>
-        <p className="text-[13px] text-white/50 mt-0.5">
-          Kualitas pemutaran, perangkat output, System Tray Windows, dan manajemen penyimpanan
-        </p>
-      </div>
+      <h1 className="text-[28px] font-bold tracking-tight text-white">Pengaturan</h1>
 
       {/* Pemutaran & Audio */}
       <section className="space-y-2">
@@ -622,19 +617,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           {appUpdate?.hasUpdate && appUpdate.changelog && (
-            <div className="px-4 py-3 bg-[#6bdcff]/[0.05] text-[12px] text-white/75 flex items-start gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-[#6bdcff] shrink-0 mt-0.5" />
+            <div className="px-4 py-3 bg-[#4cc9f0]/[0.06] text-[12.5px] text-white/[0.78] flex items-start gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#4cc9f0] shrink-0 mt-0.5" />
               <span>{appUpdate.changelog}</span>
             </div>
           )}
-          <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
-            <span className="text-white">Audio Engine</span>
-            <span className="text-white/55">WebAudio 5-Band + 8D Spatial &amp; Reverb DSP</span>
-          </div>
-          <div className="flex items-center justify-between px-4 py-3.5 text-[14px]">
-            <span className="text-white">Ekspor Poster Video &amp; Live Photo</span>
-            <span className="text-white/55">FFmpeg Terintegrasi</span>
-          </div>
         </div>
       </section>
 

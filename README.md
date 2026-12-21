@@ -1,15 +1,15 @@
-# Aurora Music — Windows Desktop (`v1.5.0`)
+# Aurora Music — Windows Desktop (`v1.6.0`)
 
-**Aurora** untuk Windows adalah pemutar musik desktop **bebas iklan** bergaya native obsidian yang selaras dengan **Aurora iOS** dan **Aurora Android** (skema rilis serentak SemVer `v1.5.0`).
+**Aurora** untuk Windows adalah pemutar musik desktop **bebas iklan** bergaya native obsidian yang selaras dengan **Aurora iOS** dan **Aurora Android** (skema rilis serentak SemVer `v1.6.0`).
 
-## Fitur Utama (`v1.5.0`)
-- **Sinkronisasi Lintas OS `AURORA_SYNC_V2:` (Raw Deflate RFC 1951)**: Sinkronisasi 1 akun lintas Android, iOS & Windows untuk streak harian akurat, riwayat putar ter-deduplikasi, statistik lagu, serta playlist & tombstone penghapusan (kompatibel penuh dengan `AURORA_SYNC_V1:` lama).
-- **Katalog Dual-Source (`Semua` | `YT Music` | `Spotify`)**: Pencarian katalog Spotify tanpa API key langsung di menu Cari; klik 1 kali untuk memutar audio bebas iklan lewat YouTube Music secara otomatis.
-- **Dengar Bersama Lintas OS (Zero-Gap Internet + LAN)**: Buat ruang `AUR-XXXX` via Internet (`https://aurora.naan.my.id/api/listen`) dengan tautan undangan `aurora.naan.my.id/listen/AUR-XXXX` & protokol deep-link `aurora-sync://`, sinkronisasi NTP + micro playback-rate nudge (`0.985x–1.015x`) tanpa tersendat, serta mode Wi-Fi LAN (`ws://<ip>:41729`).
-- **Custom Playlist Builder & Batch Offline + Batas Cache LRU**: Modal `+ Buat Playlist` dengan pratinjau kolase 4-album otomatis, ubah nama, drawer `+ Tambah Lagu`, urutkan lagu (drag & tombol naik/turun), `Unduh Semua` (batch offline concurrency 2 + batal), dan batas penyimpanan cache LRU (`100 MB / 250 MB / 500 MB / Tanpa Batas`).
-- **Live Photo 3D v2 & Poster AI Studio (FFmpeg Terintegrasi)**: Bayangan kontak subjek nyata, paralaks hidup sinematik, masker potongan AI presisi berlubang-dalam, serta ekspor PNG 1080p HD, video MP4 3D, dan paket Live Photo (`.jpg` + `.mov`) tanpa instalasi FFmpeg manual.
-- **Lirik Karaoke Multi-Sumber, Beat Energy & In-App Auto-Update**: Lirik sinkron LRCLIB 3-tier + fallback lirik YT Music jujur + Terjemahan 1-tap (`ID`/`EN`), energi bass real-time, animasi api streak bergaya TikTok & sapaan dinamis, serta banner pembaruan otomatis terverifikasi.
-- **Audio DSP 5-Band Equalizer & Desktop Native**: Equalizer parametrik Web Audio API + 12 template efek DSP (`8D Audio`, `Slowed + Reverb`, `Nightcore`, dll.) + pemilih perangkat output (`setSinkId`) + Crossfade (`0–8 dtk`) + System Tray & Windows 11 SMTC.
+## Fitur Utama (`v1.6.0`)
+- **Smooth Pause Fade-Out / Resume Fade-In & Ketahanan Background**: Transisi jeda halus `220ms`, lanjut halus `180ms`, fade-down pindah lagu `120ms` tanpa lonjakan volume, native WebAudio LFO 8D Spatial, wall-clock Sleep Timer, zero-contention RAM stream proxy, serta MediaSession `play`/`pause` idempoten.
+- **Smart Shuffle Sadar Suasana/Tema (14 Klaster Mood)**: Penilaian kesesuaian tema, bahasa, dan energi (`calm`/`mid`/`high`), filter ketat agar riwayat berbeda mood tidak membajak antrean, spacing artis otomatis, serta antrean `"Sedang Diputar"` & `"Berikutnya"` dengan drag/urutkan & `"Bersihkan"`.
+- **Pustaka Flagship Terpadu**: Tab `Semua | Playlist | Lagu | Album | Artis | Diunduh`, pencarian & pengurutan universal, sematkan playlist (`Pin`), Hero Bar `Putar Semua`/`Acak` + ringkasan durasi & penyimpanan, serta playlist pintar Mingguan/Bulanan berbasis timestamp nyata.
+- **Sinkronisasi Lirik & Kalibrasi Presisi**: Dukungan `[offset:+/-ms]`, Enhanced LRC `<mm:ss.xx>`, `timedLyricsData` sinkron YouTube Music, cache lirik lokal per-`videoId`, kalibrasi offset `-0.2s / 0.0s / +0.2s`, sweep karakter CJK/Jepang/Korea/Thai, dan skala durasi khusus lagu slowed/sped-up.
+- **Sinkronisasi Lintas OS `AURORA_SYNC_V2:` (Raw Deflate RFC 1951)**: Sinkronisasi 1 akun lintas Android, iOS & Windows untuk streak harian akurat, riwayat putar ter-deduplikasi, statistik lagu, serta playlist & tombstone penghapusan.
+- **Katalog Dual-Source (`Semua` | `YT Music` | `Spotify`) & Dengar Bersama Lintas OS**: Pencarian katalog Spotify tanpa API key dengan pemutaran bebas iklan otomatis, plus ruang `AUR-XXXX` Internet + Wi-Fi LAN zero-gap NTP sync.
+- **Live Photo 3D v2, Poster AI Studio & Audio DSP 5-Band**: Ekspor PNG 1080p HD, MP4 3D, Live Photo (`.jpg` + `.mov`) dengan FFmpeg terintegrasi, plus EQ 5-band, 12 template efek DSP, pemilih perangkat output (`setSinkId`), dan System Tray Windows.
 
 ## Pengembangan & Build Lokal (`pnpm`)
 ```powershell
@@ -18,4 +18,4 @@ pnpm run typecheck
 pnpm test
 pnpm run package:win
 ```
-Hasil build portabel: `release/Aurora-Windows-1.5.0-Portable.exe`.
+Hasil build portabel: `release/Aurora-Windows-1.6.0-Portable.exe`.

@@ -98,6 +98,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       if (e.key === 'Escape') {
         setMenuOpen(false);
         setShowPlaylistSubmenu(false);
+        triggerBtnRef.current?.focus();
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -131,12 +132,12 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         menuOpen ? 'z-30 bg-white/[0.06]' : isCurrent ? 'bg-white/[0.065]' : 'hover:bg-white/[0.04]'
       }`}
     >
-      {/* Rank / Play */}
+      {/* Rank / Single clean active equalizer indicator */}
       <button
         type="button"
         onClick={onPlay}
         className={`w-6 h-6 flex items-center justify-center text-[13px] font-mono-num font-semibold ${
-          isCurrent ? 'text-[#6bdcff]' : 'text-white/45 group-hover:text-white'
+          isCurrent ? 'text-[#4cc9f0]' : 'text-white/[0.58] group-hover:text-white'
         }`}
         aria-label={`Putar ${track.title}`}
       >
@@ -152,38 +153,33 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         )}
       </button>
 
-      {/* Rounded 48x48 artwork with exact Aurora-iOS live EQ scrim overlay on active track */}
+      {/* Clean unobscured 48x48 artwork with subtle neutral 1px inset ring */}
       <button
         type="button"
         onClick={onPlay}
-        className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#18191e] shrink-0"
+        className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#121319] aurora-artwork-ring shrink-0"
       >
         <img
           src={upgradeArtworkURL(track.thumbnailURL, track.id)}
           alt={track.title}
           loading="lazy"
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
         />
-        {isCurrent && (
-          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-            <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.4} maxHeight={14} />
-          </div>
-        )}
       </button>
 
       {/* Title + Artist */}
       <button type="button" onClick={onPlay} className="min-w-0 text-left">
         <div
-          className={`text-[14px] truncate ${
-            isCurrent ? 'font-bold text-[#6bdcff]' : 'font-semibold text-white'
+          className={`text-[14.5px] leading-snug truncate ${
+            isCurrent ? 'font-bold text-[#4cc9f0]' : 'font-semibold text-white/[0.94]'
           }`}
         >
           {track.title}
         </div>
-        <div className="flex items-center gap-1.5 text-[12px] text-white/65 truncate mt-0.5">
-          {isOffline && <Check className="w-3 h-3 text-[#47ebad] shrink-0" />}
+        <div className="flex items-center gap-1.5 text-[13px] text-white/[0.64] truncate mt-0.5">
+          {isOffline && <Check className="w-3.5 h-3.5 text-[#4be3ac] shrink-0" />}
           {sourceBadge === 'spotify' && (
-            <span className="shrink-0 px-1.5 py-[1px] rounded-full bg-[#1DB954]/15 border border-[#1DB954]/35 text-[9.5px] font-semibold text-[#1ed760] tracking-tight">
+            <span className="shrink-0 px-1.5 py-[1px] rounded-full bg-[#1DB954]/15 text-[11.5px] font-semibold text-[#1ed760] tracking-tight">
               Spotify
             </span>
           )}
@@ -192,7 +188,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       </button>
 
       {/* Album */}
-      <div className="text-[12.5px] text-white/45 truncate hidden md:block">
+      <div className="text-[13px] text-white/[0.58] truncate hidden md:block">
         {track.album || ''}
       </div>
 
@@ -415,34 +411,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
                     </div>
                   )}
 
-                  {(onMoveUp || onMoveDown) && (
-          <div className="flex items-center gap-0.5 mr-0.5">
-            {onMoveUp && (
-              <TactileBounceButton
-                onClick={onMoveUp}
-                disabled={!canMoveUp}
-                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
-                title="Pindah ke Atas"
-                aria-label="Pindah ke Atas"
-              >
-                <ChevronUp className="w-3.5 h-3.5" />
-              </TactileBounceButton>
-            )}
-            {onMoveDown && (
-              <TactileBounceButton
-                onClick={onMoveDown}
-                disabled={!canMoveDown}
-                className="w-6 h-6 rounded-full text-white/50 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 flex items-center justify-center transition-colors"
-                title="Pindah ke Bawah"
-                aria-label="Pindah ke Bawah"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
-              </TactileBounceButton>
-            )}
-          </div>
-        )}
-
-        {onRemoveFromPlaylist && (
+                  {onRemoveFromPlaylist && (
                     <div className="mt-0.5 pt-0.5 border-t border-white/[0.06]">
                       <button
                         type="button"
@@ -467,7 +436,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       </div>
 
       {/* Duration */}
-      <div className="font-mono-num text-[12px] text-white/45 text-right">
+      <div className="font-mono-num text-[12.5px] text-white/[0.60] text-right">
         {formatDuration(track.durationSeconds)}
       </div>
     </motion.div>

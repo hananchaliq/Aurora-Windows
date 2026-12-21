@@ -33,7 +33,7 @@ import {
   interleaveSmartRecommendations,
   smartShuffleQueue,
 } from './smartQueueCurator';
-import { buildTrackLyrics } from './lrcParser';
+import { buildTrackLyrics, isSpeedModifiedTrackTitle } from './lrcParser';
 import { buildMediaPositionState } from './mediaSessionUtils';
 import {
   ZERO_AUDIO_ENERGY,
@@ -115,6 +115,7 @@ export interface AuroraPlayerSnapshot {
 
   lyrics: TrackLyrics | null;
   isLoadingLyrics: boolean;
+  lyricsTimingOffsetSeconds: number;
   translateLang: LyricsTranslateLang;
   translatedLines: string[] | null;
   isTranslatingLyrics: boolean;
@@ -170,6 +171,7 @@ interface PersistedPrefs {
   shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
   autoCloudSync: boolean;
+  lyricsTimingOffsetSeconds?: number;
 }
 
 type AudioElementWithSinkId = HTMLAudioElement & {
@@ -236,13 +238,18 @@ function createStereoHallImpulse(ctx: AudioContext, durationSec = 2.3, decay = 2
   return impulse;
 }
 
+function fisherYatesShuffleList(tracks: Track[]): Track[] {
+  const arr = [...tracks];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function fisherYatesShuffle(tracks: Track[], seed: Track): Track[] {
   const rest = tracks.filter((t) => t.id !== seed.id);
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
-  }
-  return [seed, ...rest];
+  return [seed, ...fisherYatesShuffleList(rest)];
 }
 
 export class AuroraAudioEngine {
@@ -264,8 +271,14 @@ export class AuroraAudioEngine {
   private energyRafHandle: number | null = null;
   private lastEnergyEmitAt = 0;
   private smoothedEnergy: AudioEnergyFrame = ZERO_AUDIO_ENERGY;
-  private spatialLfoHandle: number | null = null;
-  private spatialPhase = 0;
+  private spatialLfoOsc: OscillatorNode | null = null;
+  private spatialLfoDepth: GainNode | null = null;
+  private fadeGeneration = 0;
+  private activeFadeTimer: number | null = null;
+  private pendingSwitchFadeResolve: (() => void) | null = null;
+  private isFadingPause = false;
+  private pendingFadeInOnPlaying = false;
+  private pendingFadeInDurationSec = 0.18;
   private playbackClockHandle: number | null = null;
   private lastClockEmitAt = 0;
   private lastMediaSessionPosAt = 0;
@@ -278,13 +291,21 @@ export class AuroraAudioEngine {
   private listeners = new Set<(snap: AuroraPlayerSnapshot) => void>();
   private state: AuroraPlayerSnapshot;
   private originalPlaylistOrder: Track[] = [];
+  private manualUpNextIDs = new Set<string>();
   private activeQueueSource: QueueSource = 'home';
   private recentlyPlayedSessionIDs = new Set<string>();
   private sponsorSegments: SponsorBlockSegment[] = [];
   private skippedSegmentKeys = new Set<string>();
   private playGeneration = 0;
   private playRequestGeneration = 0;
+  private navGeneration = 0;
+  private nextTrackInFlight = false;
   private hydrateGeneration = 0;
+  private lyricsFetchGeneration = 0;
+  private pausedWhileLoading = false;
+  private lastLyricsTrackId: string | null = null;
+  private lastLyricsFetchDuration = 0;
+  private didRetryLyricsWithRealDuration = false;
   private streamAutoRetryTrackId: string | null = null;
   private streamAutoRetryCount = 0;
   private seekResumePlaying = false;
@@ -296,6 +317,7 @@ export class AuroraAudioEngine {
     capturedAtMs: number;
   } | null = null;
   private sleepTimerHandle: number | null = null;
+  private sleepTimerEndAt: number | null = null;
   private crossfadeTimerHandle: number | null = null;
   private lastTickTimestamp = 0;
   private lastStatsPersistAt = 0;
@@ -306,6 +328,7 @@ export class AuroraAudioEngine {
   private batchDownloadCancelled = false;
   private batchDownloadGeneration = 0;
   private preloadedStreams = new Map<string, PreloadedStreamEntry>();
+  private preloadingIds = new Set<string>();
   private unsubMediaKey: (() => void) | null = null;
   private unsubSyncState: (() => void) | null = null;
   private unsubRemoteSync: (() => void) | null = null;
@@ -401,6 +424,10 @@ export class AuroraAudioEngine {
 
       lyrics: null,
       isLoadingLyrics: false,
+      lyricsTimingOffsetSeconds:
+        typeof prefs.lyricsTimingOffsetSeconds === 'number' && Number.isFinite(prefs.lyricsTimingOffsetSeconds)
+          ? Math.max(-2.5, Math.min(2.5, Number(prefs.lyricsTimingOffsetSeconds.toFixed(1))))
+          : 0,
       translateLang: 'off',
       translatedLines: null,
       isTranslatingLyrics: false,
@@ -570,6 +597,7 @@ export class AuroraAudioEngine {
       shuffleMode: this.state.shuffleMode,
       repeatMode: this.state.repeatMode,
       autoCloudSync: this.state.autoCloudSync,
+      lyricsTimingOffsetSeconds: this.state.lyricsTimingOffsetSeconds,
     };
     saveJson(STORAGE_KEYS.prefs, p);
   }
@@ -588,12 +616,154 @@ export class AuroraAudioEngine {
     saveJson(STORAGE_KEYS.playlistTombstones, payload);
   }
 
-  private safePlayAudio(): void {
-    void this.audio.play().catch(() => {
-      // Ignore autoplay/abort promise rejections cleanly
+  private currentTargetVolume(): number {
+    return this.state.isMuted ? 0 : this.state.volume;
+  }
+
+  private clearActiveFadeTimer(): void {
+    if (this.activeFadeTimer !== null) {
+      window.clearTimeout(this.activeFadeTimer);
+      this.activeFadeTimer = null;
+    }
+    if (this.pendingSwitchFadeResolve) {
+      const resolveSwitch = this.pendingSwitchFadeResolve;
+      this.pendingSwitchFadeResolve = null;
+      resolveSwitch();
+    }
+  }
+
+  private safeCurrentGain(fallback = 1.0): number {
+    if (!this.gainNode) return fallback;
+    const val = this.gainNode.gain.value;
+    return Number.isFinite(val) ? Math.max(0.001, Math.min(1.0, val)) : fallback;
+  }
+
+  private cancelActiveFade(): void {
+    this.fadeGeneration += 1;
+    this.clearActiveFadeTimer();
+    this.isFadingPause = false;
+    if (this.gainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      const cur = this.safeCurrentGain(1.0);
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(cur, now);
+    }
+  }
+
+  private runFallbackVolumeRamp(
+    fromVol: number,
+    toVol: number,
+    durationMs: number,
+    fGen: number,
+    onComplete?: () => void
+  ): void {
+    this.clearActiveFadeTimer();
+    const clampedFrom = Math.max(0, Math.min(1, fromVol));
+    const clampedTo = Math.max(0, Math.min(1, toVol));
+    if (durationMs <= 16 || Math.abs(clampedTo - clampedFrom) < 0.002) {
+      this.audio.volume = clampedTo;
+      onComplete?.();
+      return;
+    }
+    const startAt = Date.now();
+    const stepMs = 18;
+    const tick = () => {
+      if (fGen !== this.fadeGeneration) return;
+      const elapsed = Date.now() - startAt;
+      const t = Math.min(1, elapsed / durationMs);
+      // Smooth cubic ease-out for natural perceived loudness curve
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.audio.volume = Math.max(0, Math.min(1, clampedFrom + (clampedTo - clampedFrom) * eased));
+      if (t >= 1) {
+        this.activeFadeTimer = null;
+        onComplete?.();
+      } else {
+        this.activeFadeTimer = window.setTimeout(tick, stepMs);
+      }
+    };
+    this.audio.volume = clampedFrom;
+    this.activeFadeTimer = window.setTimeout(tick, stepMs);
+  }
+
+  private triggerPlayingFadeIn(): void {
+    if (!this.pendingFadeInOnPlaying || this.isFadingPause) return;
+    this.pendingFadeInOnPlaying = false;
+    const durationSec = Math.max(0.05, this.pendingFadeInDurationSec || 0.18);
+    if (this.gainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      const startGain = this.safeCurrentGain(0.001);
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(startGain, now);
+      this.gainNode.gain.exponentialRampToValueAtTime(1.0, now + durationSec);
+    } else {
+      const targetVol = this.currentTargetVolume();
+      if (targetVol <= 0.001) {
+        this.audio.volume = 0;
+      } else {
+        const fGen = ++this.fadeGeneration;
+        this.runFallbackVolumeRamp(
+          Math.max(0.001, Math.min(targetVol, this.audio.volume)),
+          targetVol,
+          Math.round(durationSec * 1000),
+          fGen
+        );
+      }
+    }
+  }
+
+  private fadeDownAndPauseForSwitch(durationMs: number, expectedPlayGen: number): Promise<void> {
+    if (this.audio.paused || !this.audio.getAttribute('src')) {
+      try {
+        this.audio.pause();
+      } catch {
+        // ignore
+      }
+      return Promise.resolve();
+    }
+    const fGen = ++this.fadeGeneration;
+    this.clearActiveFadeTimer();
+    return new Promise<void>((resolve) => {
+      this.pendingSwitchFadeResolve = resolve;
+      const finish = () => {
+        if (expectedPlayGen === this.playGeneration && fGen === this.fadeGeneration) {
+          try {
+            this.audio.pause();
+          } catch {
+            // ignore
+          }
+          if (this.gainNode && this.audioCtx) {
+            const t = this.audioCtx.currentTime;
+            this.gainNode.gain.cancelScheduledValues(t);
+            this.gainNode.gain.setValueAtTime(0.001, t);
+          }
+        }
+        if (this.pendingSwitchFadeResolve === resolve) {
+          this.pendingSwitchFadeResolve = null;
+        }
+        resolve();
+      };
+
+      if (this.gainNode && this.audioCtx) {
+        const now = this.audioCtx.currentTime;
+        const cur = this.safeCurrentGain(1.0);
+        this.gainNode.gain.cancelScheduledValues(now);
+        this.gainNode.gain.setValueAtTime(cur, now);
+        this.gainNode.gain.exponentialRampToValueAtTime(0.001, now + durationMs / 1000);
+        this.activeFadeTimer = window.setTimeout(() => {
+          this.activeFadeTimer = null;
+          finish();
+        }, durationMs);
+      } else {
+        const startVol = Math.max(0.001, this.audio.volume || this.currentTargetVolume());
+        this.runFallbackVolumeRamp(startVol, 0.001, durationMs, fGen, finish);
+      }
     });
   }
 
+  /**
+   * Cancels any scheduled end-of-track crossfade timer WITHOUT spiking gainNode back to 1.0
+   * before pause or track switch (eliminates audible volume-spike clicks).
+   */
   private cancelPendingCrossfade(): void {
     if (this.crossfadeTimerHandle !== null) {
       window.clearTimeout(this.crossfadeTimerHandle);
@@ -602,11 +772,9 @@ export class AuroraAudioEngine {
     this.crossfadeInProgress = false;
     if (this.gainNode && this.audioCtx) {
       const now = this.audioCtx.currentTime;
+      const cur = this.safeCurrentGain(1.0);
       this.gainNode.gain.cancelScheduledValues(now);
-      this.gainNode.gain.setValueAtTime(1.0, now);
-    }
-    if (!this.volumeGainNode) {
-      this.audio.volume = this.state.isMuted ? 0 : this.state.volume;
+      this.gainNode.gain.setValueAtTime(cur, now);
     }
   }
 
@@ -644,7 +812,17 @@ export class AuroraAudioEngine {
       const panner = createdCtx.createStereoPanner();
       panner.pan.value = 0;
 
-      // Dedicated crossfade gain (always rests at 1.0) separated cleanly from master user volume
+      // Native WebAudio LFO for 8D Spatial Panning (butter-smooth even when minimized to tray!)
+      const lfoOsc = createdCtx.createOscillator();
+      lfoOsc.type = 'sine';
+      lfoOsc.frequency.value = 0.16; // ~6.25s per 360° L<->R orbit
+      const lfoDepth = createdCtx.createGain();
+      lfoDepth.gain.value = 0;
+      lfoOsc.connect(lfoDepth);
+      lfoDepth.connect(panner.pan);
+      lfoOsc.start();
+
+      // Dedicated crossfade/fade gain (always rests at 1.0 when playing) separated from master user volume
       const crossfadeGain = createdCtx.createGain();
       crossfadeGain.gain.value = 1.0;
 
@@ -672,6 +850,15 @@ export class AuroraAudioEngine {
       volumeGain.connect(analyser);
       analyser.connect(createdCtx.destination);
 
+      // Auto-recover AudioContext after Windows audio device switches or system sleep/wake
+      createdCtx.onstatechange = () => {
+        if (!this.audioCtx || this.audioCtx !== createdCtx) return;
+        const st = createdCtx.state as string;
+        if ((st === 'suspended' || st === 'interrupted') && this.state.isPlaying && !this.audio.paused && !this.isFadingPause) {
+          void createdCtx.resume().catch(() => undefined);
+        }
+      };
+
       this.audioCtx = createdCtx;
       this.sourceNode = source;
       this.eqNodes = eqNodes;
@@ -680,6 +867,8 @@ export class AuroraAudioEngine {
       this.wetGainNode = wetGain;
       this.convolverNode = convolver;
       this.pannerNode = panner;
+      this.spatialLfoOsc = lfoOsc;
+      this.spatialLfoDepth = lfoDepth;
       this.gainNode = crossfadeGain;
       this.volumeGainNode = volumeGain;
       this.analyserNode = analyser;
@@ -729,26 +918,19 @@ export class AuroraAudioEngine {
   }
 
   private syncSpatial8DLFO(): void {
-    if (this.spatialLfoHandle !== null) {
-      window.clearInterval(this.spatialLfoHandle);
-      this.spatialLfoHandle = null;
-    }
-    if (!this.state.spatial8DEnabled) {
-      if (this.pannerNode && this.audioCtx) {
-        this.pannerNode.pan.setTargetAtTime(0, this.audioCtx.currentTime, 0.08);
-      }
+    if (!this.audioCtx || !this.pannerNode || !this.spatialLfoDepth) {
       return;
     }
-    if (!this.state.isPlaying || this.audio.paused) {
-      return;
+    const now = this.audioCtx.currentTime;
+    const shouldOrbit =
+      this.state.spatial8DEnabled &&
+      this.state.isPlaying &&
+      !this.audio.paused &&
+      !this.isFadingPause;
+    this.spatialLfoDepth.gain.setTargetAtTime(shouldOrbit ? 0.88 : 0, now, 0.08);
+    if (!shouldOrbit) {
+      this.pannerNode.pan.setTargetAtTime(0, now, 0.08);
     }
-    // Smooth 360-degree L<->R sinusoidal orbit (~6.2s per full revolution)
-    this.spatialLfoHandle = window.setInterval(() => {
-      if (!this.pannerNode || !this.audioCtx || !this.state.isPlaying || this.audio.paused) return;
-      this.spatialPhase = (this.spatialPhase + 0.05) % (Math.PI * 2);
-      const pan = Math.sin(this.spatialPhase) * 0.88;
-      this.pannerNode.pan.setTargetAtTime(pan, this.audioCtx.currentTime, 0.045);
-    }, 50);
   }
 
   private startPlaybackClock(): void {
@@ -834,6 +1016,8 @@ export class AuroraAudioEngine {
       // Smooth Crossfade near end of track
       const effectiveRemaining = (dur - ct) / Math.max(0.65, this.state.playbackRate);
       if (
+        !this.audio.paused &&
+        !this.isFadingPause &&
         this.state.crossfadeSeconds > 0 &&
         this.state.repeatMode !== 'one' &&
         !this.crossfadeInProgress &&
@@ -868,6 +1052,7 @@ export class AuroraAudioEngine {
       if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
         this.emit({ duration: this.audio.duration });
         this.updateMediaSessionPositionState(this.audio.currentTime || 0, this.audio.duration);
+        this.maybeRetryLyricsWithRealDuration(this.audio.duration, this.playGeneration);
       }
       if (this.pendingSeekSeconds !== null && this.audio.readyState >= 1) {
         const target = this.pendingSeekSeconds;
@@ -898,11 +1083,15 @@ export class AuroraAudioEngine {
       // Only reset auto-retry budget once media frames are buffered and actual playback begins
       this.streamAutoRetryTrackId = null;
       this.streamAutoRetryCount = 0;
+      if (this.pendingFadeInOnPlaying && !this.isFadingPause) {
+        this.triggerPlayingFadeIn();
+      }
     });
 
     this.addAudioListener('pause', () => {
       this.lastTickTimestamp = 0;
       this.cancelPendingCrossfade();
+      this.pendingFadeInOnPlaying = false;
       this.seekResumePlaying = false;
       this.stopPlaybackClock();
       if (!this.isApplyingRemoteSync) {
@@ -920,8 +1109,9 @@ export class AuroraAudioEngine {
       const shouldResumeAfterSeek = this.seekResumePlaying;
       this.seekResumePlaying = false;
       if (shouldResumeAfterSeek && this.audio.paused) {
+        this.cancelActiveFade();
         this.ensureAudioGraph();
-        this.safePlayAudio();
+        void this.smoothResume(120);
       }
       if (!this.state.isSeeking) {
         this.emit({ currentTime: this.audio.currentTime || this.state.currentTime });
@@ -932,8 +1122,9 @@ export class AuroraAudioEngine {
     this.addAudioListener('ended', () => {
       this.cancelPendingCrossfade();
       if (this.state.repeatMode === 'one') {
+        this.cancelActiveFade();
         this.audio.currentTime = 0;
-        this.safePlayAudio();
+        void this.smoothResume(120);
         return;
       }
       void this.nextTrack(true, false);
@@ -966,8 +1157,8 @@ export class AuroraAudioEngine {
 
     if ('mediaSession' in navigator) {
       try {
-        navigator.mediaSession.setActionHandler('play', () => this.togglePlayPause());
-        navigator.mediaSession.setActionHandler('pause', () => this.togglePlayPause());
+        navigator.mediaSession.setActionHandler('play', () => this.play());
+        navigator.mediaSession.setActionHandler('pause', () => this.pause());
         navigator.mediaSession.setActionHandler('nexttrack', () => void this.nextTrack());
         navigator.mediaSession.setActionHandler('previoustrack', () => void this.previousTrack());
         navigator.mediaSession.setActionHandler('seekto', (details) => {
@@ -1013,6 +1204,7 @@ export class AuroraAudioEngine {
 
   public dispose(): void {
     this.cancelPendingCrossfade();
+    this.cancelActiveFade();
     this.stopPlaybackClock();
     this.stopAudioEnergyLoop(false);
     this.energyListeners.clear();
@@ -1020,10 +1212,15 @@ export class AuroraAudioEngine {
       window.clearTimeout(this.cloudPushDebounceHandle);
       this.cloudPushDebounceHandle = null;
     }
-    if (this.spatialLfoHandle !== null) {
-      window.clearInterval(this.spatialLfoHandle);
-      this.spatialLfoHandle = null;
+    try {
+      this.spatialLfoOsc?.stop();
+      this.spatialLfoOsc?.disconnect();
+      this.spatialLfoDepth?.disconnect();
+    } catch {
+      // ignore oscillator stop errors
     }
+    this.spatialLfoOsc = null;
+    this.spatialLfoDepth = null;
     this.unsubMediaKey?.();
     this.unsubSyncState?.();
     this.unsubRemoteSync?.();
@@ -1033,6 +1230,7 @@ export class AuroraAudioEngine {
       window.clearInterval(this.sleepTimerHandle);
       this.sleepTimerHandle = null;
     }
+    this.sleepTimerEndAt = null;
     this.audio.pause();
     this.audio.src = '';
     void this.audioCtx?.close().catch(() => undefined);
@@ -1370,12 +1568,31 @@ export class AuroraAudioEngine {
     }
   }
 
+  private recordSessionPlayed(trackId: string): void {
+    this.recentlyPlayedSessionIDs.delete(trackId);
+    this.recentlyPlayedSessionIDs.add(trackId);
+    while (this.recentlyPlayedSessionIDs.size > 50) {
+      const oldest = this.recentlyPlayedSessionIDs.values().next().value;
+      if (oldest) this.recentlyPlayedSessionIDs.delete(oldest);
+      else break;
+    }
+  }
+
+  private getPlayCountMap(): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const [id, stat] of Object.entries(this.state.statsById)) {
+      counts[id] = stat.playCount;
+    }
+    return counts;
+  }
+
   public async playTrack(
     rawTrack: Track,
     contextQueue: Track[] = [],
     source: QueueSource = 'home'
   ): Promise<void> {
     this.cancelPendingCrossfade();
+    this.navGeneration += 1;
     const reqGen = ++this.playRequestGeneration;
     let track = rawTrack;
     if (rawTrack.source === 'spotify' && rawTrack.id.startsWith('sp_')) {
@@ -1392,40 +1609,33 @@ export class AuroraAudioEngine {
       track = resolved;
     }
     if (reqGen !== this.playRequestGeneration) return;
-    const playableContext = contextQueue
-      .map((item) => (item.id === rawTrack.id ? track : item))
-      .filter((item) => !(item.source === 'spotify' && item.id.startsWith('sp_')));
+
+    // Preserve search context & Spotify catalog entries cleanly instead of wiping contextQueue to 1 track!
+    const preservedContext = contextQueue.map((item) => (item.id === rawTrack.id ? track : item));
 
     this.activeQueueSource = source;
-    this.recentlyPlayedSessionIDs.add(track.id);
-    if (this.recentlyPlayedSessionIDs.size > 60) {
-      const first = this.recentlyPlayedSessionIDs.values().next().value;
-      if (first) this.recentlyPlayedSessionIDs.delete(first);
-    }
+    this.manualUpNextIDs.clear();
+    this.recordSessionPlayed(track.id);
 
-    const deduped = this.mergeTracks([track], playableContext);
+    const deduped = this.mergeTracks([track], preservedContext);
     const fullList =
-      playableContext.length > 0 && playableContext.some((t) => t.id === track.id)
-        ? playableContext
+      preservedContext.length > 0 && preservedContext.some((t) => t.id === track.id)
+        ? this.mergeTracks(preservedContext, [])
         : deduped;
 
-    let nextQueue = fullList;
-    if (source === 'search' && (this.state.shuffleMode !== 'off' || contextQueue.length <= 1)) {
-      this.originalPlaylistOrder = [track];
-      nextQueue = [track];
-    } else {
-      this.originalPlaylistOrder = [...fullList];
-      if (this.state.shuffleMode === 'standard' && fullList.length > 1) {
-        nextQueue = fisherYatesShuffle(fullList, track);
-      } else if (this.state.shuffleMode === 'smart' && fullList.length > 1) {
-        nextQueue = smartShuffleQueue(
-          fullList,
-          track,
-          this.state.ytHistory,
-          new Set(this.state.likedTracks.map((t) => t.id)),
-          this.recentlyPlayedSessionIDs
-        );
-      }
+    this.originalPlaylistOrder = [...fullList];
+    let nextQueue = [...fullList];
+    if (this.state.shuffleMode === 'standard' && fullList.length > 1) {
+      nextQueue = fisherYatesShuffle(fullList, track);
+    } else if (this.state.shuffleMode === 'smart' && fullList.length > 1) {
+      nextQueue = smartShuffleQueue(
+        fullList,
+        track,
+        this.state.ytHistory,
+        new Set(this.state.likedTracks.map((t) => t.id)),
+        this.recentlyPlayedSessionIDs,
+        this.getPlayCountMap()
+      );
     }
 
     const idx = Math.max(
@@ -1433,6 +1643,7 @@ export class AuroraAudioEngine {
       nextQueue.findIndex((t) => t.id === track.id)
     );
 
+    this.pausedWhileLoading = false;
     this.streamAutoRetryTrackId = null;
     this.streamAutoRetryCount = 0;
     this.emit({
@@ -1448,19 +1659,23 @@ export class AuroraAudioEngine {
     });
 
     await this.loadAndStartTrack(track);
+    if (reqGen !== this.playRequestGeneration) return;
 
     if (
-      (source === 'search' && this.state.shuffleMode !== 'off') ||
       this.state.shuffleMode === 'smart' ||
       (this.state.autoplayEnabled && nextQueue.length <= 2)
     ) {
-      void this.hydrateSmartQueueTail(track, source);
+      void this.hydrateSmartQueueTail(track, source, false);
     } else {
       void this.preloadNextTrack();
     }
   }
 
-  private async hydrateSmartQueueTail(seed: Track, source: QueueSource): Promise<void> {
+  private async hydrateSmartQueueTail(
+    seed: Track,
+    source: QueueSource,
+    appendAtEnd = false
+  ): Promise<void> {
     const hGen = ++this.hydrateGeneration;
     const expectedShuffle = this.state.shuffleMode;
     const api = window.auroraAPI;
@@ -1492,32 +1707,49 @@ export class AuroraAudioEngine {
         likedTrackIDs: new Set(this.state.likedTracks.map((t) => t.id)),
         localRecent: this.state.history.map((h) => h.track),
         recentlyPlayedSessionIDs: this.recentlyPlayedSessionIDs,
+        playCountById: this.getPlayCountMap(),
       },
       24
     );
 
     if (curated.length === 0) return;
 
-    if (source === 'search' || this.originalPlaylistOrder.length <= 1) {
-      const updated = [seed, ...curated];
-      this.emit({
-        queue: updated,
-        currentIndex: 0,
-        smartInjectedTrackIDs: curated.map((c) => c.id),
-      });
+    const existingIds = new Set(this.state.queue.map((t) => t.id));
+    if (appendAtEnd || this.state.currentIndex >= this.state.queue.length - 1) {
+      // CRITICAL FIX: Always append curated tracks when reaching end of ANY playlist under autoplay!
+      const extras = curated.filter((t) => !existingIds.has(t.id));
+      if (extras.length > 0) {
+        const mergedSmart = new Set([
+          ...this.state.smartInjectedTrackIDs,
+          ...extras.map((e) => e.id),
+        ]);
+        this.emit({
+          queue: [...this.state.queue, ...extras],
+          smartInjectedTrackIDs: Array.from(mergedSmart),
+        });
+      }
     } else if (this.state.shuffleMode === 'smart') {
       const head = this.state.queue.slice(0, this.state.currentIndex + 1);
       const tail = this.state.queue.slice(this.state.currentIndex + 1);
-      const { tracks, injectedIDs } = interleaveSmartRecommendations(tail, curated, 2);
+      const freshCurated = curated.filter((t) => !existingIds.has(t.id));
+      const { tracks, injectedIDs } = interleaveSmartRecommendations(tail, freshCurated, 2);
       const mergedSmart = new Set([...this.state.smartInjectedTrackIDs, ...injectedIDs]);
       this.emit({
         queue: [...head, ...tracks],
         smartInjectedTrackIDs: Array.from(mergedSmart),
       });
-    } else if (this.state.queue.length <= 2) {
-      const existing = new Set(this.state.queue.map((t) => t.id));
-      const extras = curated.filter((t) => !existing.has(t.id));
-      this.emit({ queue: [...this.state.queue, ...extras] });
+    } else if (this.state.queue.length <= 2 || (source === 'search' && this.originalPlaylistOrder.length <= 1)) {
+      const extras = curated.filter((t) => !existingIds.has(t.id));
+      if (extras.length > 0) {
+        const mergedSmart = new Set([
+          ...this.state.smartInjectedTrackIDs,
+          ...extras.map((e) => e.id),
+        ]);
+        this.emit({
+          queue: [...this.state.queue, ...extras],
+          smartInjectedTrackIDs: Array.from(mergedSmart),
+        });
+      }
     }
     void this.preloadNextTrack();
   }
@@ -1529,11 +1761,13 @@ export class AuroraAudioEngine {
     fromCrossfade = false
   ): Promise<void> {
     this.cancelPendingCrossfade();
+    this.cancelActiveFade();
     const gen = ++this.playGeneration;
     this.sponsorSegments = [];
     this.skippedSegmentKeys.clear();
     this.seekResumePlaying = false;
     this.pendingSeekSeconds = initialSeekSeconds;
+    this.didRetryLyricsWithRealDuration = false;
     if (this.pendingRemoteSyncTarget && this.pendingRemoteSyncTarget.trackId !== track.id) {
       this.pendingRemoteSyncTarget = null;
     }
@@ -1551,17 +1785,37 @@ export class AuroraAudioEngine {
       return;
     }
 
-    // Halt previous track immediately so stale timeupdate / ended / seek events cannot corrupt new track
-    try {
-      this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
-    } catch {
-      // ignore
+    // Smooth 120ms fade-down on manual track switches (runs in parallel with stream resolve for 0ms extra lag!),
+    // while error/forceRefresh retries stop immediately for instant recovery.
+    const shouldFadeOutPrev =
+      !forceRefresh &&
+      !fromCrossfade &&
+      !this.audio.paused &&
+      Boolean(this.audio.getAttribute('src'));
+
+    let fadeOutPromise: Promise<void> = Promise.resolve();
+    if (shouldFadeOutPrev) {
+      fadeOutPromise = this.fadeDownAndPauseForSwitch(120, gen).then(() => {
+        if (gen !== this.playGeneration) return;
+        try {
+          this.audio.removeAttribute('src');
+          this.audio.load();
+        } catch {
+          // ignore
+        }
+      });
+    } else {
+      try {
+        this.audio.pause();
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      } catch {
+        // ignore
+      }
     }
 
     this.emit({ isLoadingStream: true, isPlaying: false, playbackError: null });
-    void this.fetchLyricsAndSponsorBlock(track, gen);
+    void this.fetchLyricsAndSponsorBlock(track, gen, false);
 
     let usedPreloadedCache = false;
     try {
@@ -1573,11 +1827,15 @@ export class AuroraAudioEngine {
       } else {
         const info = await api.yt.resolveStream(track.id, this.state.quality, forceRefresh);
         if (gen !== this.playGeneration) return;
+        const realExpiresAt =
+          typeof info.expiresAt === 'number' && info.expiresAt > Date.now() + 60_000
+            ? info.expiresAt - 120_000
+            : Date.now() + STREAM_PRELOAD_TTL_MS;
         resolved = {
           streamUrl: info.streamUrl,
           durationSeconds: info.durationSeconds,
           badge: info.badge,
-          expiresAt: Date.now() + STREAM_PRELOAD_TTL_MS,
+          expiresAt: realExpiresAt,
         };
         this.preloadedStreams.set(track.id, resolved);
         if (this.preloadedStreams.size > 30) {
@@ -1586,25 +1844,30 @@ export class AuroraAudioEngine {
         }
       }
 
+      await fadeOutPromise;
+      if (gen !== this.playGeneration) return;
+
       this.ensureAudioGraph();
       this.resetListenSyncNudge();
       this.audio.src = resolved.streamUrl;
       this.applyPlaybackSpeedAndPitch();
 
-      const targetVol = this.state.isMuted ? 0 : this.state.volume;
+      const targetVol = this.currentTargetVolume();
+      const fadeInSec =
+        fromCrossfade && this.state.crossfadeSeconds > 0
+          ? Math.min(1.2, this.state.crossfadeSeconds * 0.4)
+          : 0.18;
+      this.pendingFadeInDurationSec = fadeInSec;
+      this.pendingFadeInOnPlaying = targetVol > 0;
+
       if (this.gainNode && this.volumeGainNode && this.audioCtx) {
         const now = this.audioCtx.currentTime;
         this.volumeGainNode.gain.cancelScheduledValues(now);
         this.volumeGainNode.gain.setValueAtTime(targetVol, now);
         this.gainNode.gain.cancelScheduledValues(now);
-        if (fromCrossfade && this.state.crossfadeSeconds > 0 && targetVol > 0) {
-          this.gainNode.gain.setValueAtTime(0.08, now);
-          this.gainNode.gain.linearRampToValueAtTime(1.0, now + Math.min(1.2, this.state.crossfadeSeconds * 0.4));
-        } else {
-          this.gainNode.gain.setValueAtTime(1.0, now);
-        }
+        this.gainNode.gain.setValueAtTime(targetVol > 0 ? (fromCrossfade ? 0.08 : 0.001) : 1.0, now);
       } else {
-        this.audio.volume = targetVol;
+        this.audio.volume = targetVol > 0 ? Math.min(targetVol, 0.001) : 0;
       }
 
       const nextDuration =
@@ -1634,13 +1897,39 @@ export class AuroraAudioEngine {
         ...(this.pendingSeekSeconds !== null ? { currentTime: this.pendingSeekSeconds } : {}),
       });
 
+      // Fix duration === 0 race: if initial lyrics fetch ran without duration and resolveStream gave us real duration
+      if (nextDuration > 15) {
+        this.maybeRetryLyricsWithRealDuration(nextDuration, gen);
+      }
+
+      if (this.pausedWhileLoading) {
+        shouldStartPlayback = false;
+        this.pausedWhileLoading = false;
+      }
+
       if (shouldStartPlayback) {
-        await this.audio.play();
-        if (gen !== this.playGeneration) return;
+        if (this.audioCtx && this.audioCtx.state === 'suspended') {
+          await this.audioCtx.resume().catch(() => undefined);
+          if (gen !== this.playGeneration) return;
+        }
+        if (this.pausedWhileLoading) {
+          this.pausedWhileLoading = false;
+          this.pendingFadeInOnPlaying = false;
+        } else {
+          await this.audio.play();
+          if (gen !== this.playGeneration) return;
+          // Safety net if buffer was already ready and 'playing' fired before handler or in sync playback
+          if (this.pendingFadeInOnPlaying && this.audio.readyState >= 3) {
+            this.triggerPlayingFadeIn();
+          }
+        }
+      } else {
+        this.pendingFadeInOnPlaying = false;
       }
       this.broadcastSyncIfHost();
     } catch (err) {
       if (gen !== this.playGeneration) return;
+      this.pendingFadeInOnPlaying = false;
       const attempts = this.streamAutoRetryTrackId === track.id ? this.streamAutoRetryCount : 0;
       if (usedPreloadedCache && !forceRefresh && attempts < 1) {
         this.streamAutoRetryTrackId = track.id;
@@ -1659,20 +1948,36 @@ export class AuroraAudioEngine {
 
   private async preloadNextTrack(): Promise<void> {
     const api = window.auroraAPI;
-    if (!api) return;
-    const next = this.state.queue[this.state.currentIndex + 1];
-    if (!next) return;
+    if (!api || this.state.queue.length === 0) return;
+    const nextIdx =
+      this.state.currentIndex + 1 < this.state.queue.length
+        ? this.state.currentIndex + 1
+        : this.state.repeatMode === 'all'
+          ? 0
+          : -1;
+    if (nextIdx < 0) return;
+    const next = this.state.queue[nextIdx];
+    if (!next || next.id === this.state.currentTrack?.id) return;
+    if (next.source === 'spotify' && next.id.startsWith('sp_')) return;
+
     const existing = this.preloadedStreams.get(next.id);
     if (existing && existing.expiresAt > Date.now()) return;
+    if (this.preloadingIds.has(next.id)) return;
+
     const requestedQuality = this.state.quality;
+    this.preloadingIds.add(next.id);
     try {
-      const info = await api.yt.resolveStream(next.id, requestedQuality, false);
+      const info = await api.yt.resolveStream(next.id, requestedQuality, false, true);
       if (this.state.quality !== requestedQuality) return;
+      const realExpiresAt =
+        typeof info.expiresAt === 'number' && info.expiresAt > Date.now() + 60_000
+          ? info.expiresAt - 120_000
+          : Date.now() + STREAM_PRELOAD_TTL_MS;
       this.preloadedStreams.set(next.id, {
         streamUrl: info.streamUrl,
         durationSeconds: info.durationSeconds,
         badge: info.badge,
-        expiresAt: Date.now() + STREAM_PRELOAD_TTL_MS,
+        expiresAt: realExpiresAt,
       });
       while (this.preloadedStreams.size > 30) {
         const oldest = this.preloadedStreams.keys().next().value;
@@ -1681,27 +1986,107 @@ export class AuroraAudioEngine {
       }
     } catch {
       // Non-critical prefetch failure
+    } finally {
+      this.preloadingIds.delete(next.id);
     }
   }
 
-  private async fetchLyricsAndSponsorBlock(track: Track, gen: number): Promise<void> {
+  private maybeRetryLyricsWithRealDuration(realDuration: number, gen: number): void {
+    const track = this.state.currentTrack;
+    if (
+      !track ||
+      gen !== this.playGeneration ||
+      !Number.isFinite(realDuration) ||
+      realDuration <= 15 ||
+      this.didRetryLyricsWithRealDuration ||
+      this.lastLyricsTrackId !== track.id ||
+      this.lastLyricsFetchDuration > 15
+    ) {
+      return;
+    }
+    const needsRefetch =
+      !this.state.lyrics ||
+      !this.state.lyrics.isSynced ||
+      isSpeedModifiedTrackTitle(track.title);
+    if (needsRefetch) {
+      this.didRetryLyricsWithRealDuration = true;
+      void this.fetchLyricsAndSponsorBlock(
+        { ...track, durationSeconds: Math.round(realDuration) },
+        gen,
+        true
+      );
+    }
+  }
+
+  private async fetchLyricsAndSponsorBlock(
+    track: Track,
+    gen: number,
+    isDurationRefetch = false
+  ): Promise<void> {
     const api = window.auroraAPI;
     if (!api) return;
-    this.emit({ isLoadingLyrics: true, lyrics: null });
+    const lGen = ++this.lyricsFetchGeneration;
+    this.lastLyricsTrackId = track.id;
+    this.lastLyricsFetchDuration = track.durationSeconds || 0;
+    if (!isDurationRefetch) {
+      this.emit({ isLoadingLyrics: true, lyrics: null });
+      // Fetch SponsorBlock independently so a duration-triggered lyrics refetch never drops segments
+      void api.lyrics
+        .sponsorBlock(track.id)
+        .then((segments) => {
+          if (gen !== this.playGeneration) return;
+          this.sponsorSegments = Array.isArray(segments) ? segments : [];
+        })
+        .catch(() => {
+          if (gen === this.playGeneration) {
+            this.sponsorSegments = [];
+          }
+        });
+    }
     try {
-      const [rawLyrics, segments] = await Promise.all([
-        api.lyrics.fetch(track.title, track.artist, track.durationSeconds, track.id).catch(() => null),
-        api.lyrics.sponsorBlock(track.id).catch(() => []),
-      ]);
-      if (gen !== this.playGeneration) return;
-      this.sponsorSegments = Array.isArray(segments) ? segments : [];
-      const parsedLyrics = buildTrackLyrics(rawLyrics, track.durationSeconds);
-      this.emit({ lyrics: parsedLyrics, isLoadingLyrics: false });
+      const rawLyrics = await api.lyrics
+        .fetch(track.title, track.artist, track.durationSeconds, track.id)
+        .catch(() => null);
+      if (gen !== this.playGeneration || lGen !== this.lyricsFetchGeneration) return;
+      const effectiveDur =
+        track.durationSeconds > 15
+          ? track.durationSeconds
+          : Number.isFinite(this.audio.duration) && this.audio.duration > 15
+            ? this.audio.duration
+            : this.state.duration;
+      const parsedLyrics = buildTrackLyrics(rawLyrics, effectiveDur, track.title);
+      if (isDurationRefetch) {
+        // Only overwrite existing lyrics if refetch improved (got synced or non-null)
+        if (parsedLyrics && (parsedLyrics.isSynced || !this.state.lyrics)) {
+          this.emit({ lyrics: parsedLyrics, isLoadingLyrics: false });
+        } else {
+          this.emit({ isLoadingLyrics: false });
+        }
+      } else {
+        this.emit({ lyrics: parsedLyrics, isLoadingLyrics: false });
+        // If duration arrived while initial fetch was in flight with 0s duration, trigger recovery now
+        if (this.lastLyricsFetchDuration <= 15 && this.state.duration > 15) {
+          this.maybeRetryLyricsWithRealDuration(this.state.duration, gen);
+        }
+      }
     } catch {
-      if (gen === this.playGeneration) {
+      if (gen === this.playGeneration && lGen === this.lyricsFetchGeneration) {
         this.emit({ isLoadingLyrics: false });
       }
     }
+  }
+
+  public setLyricsTimingOffset(offsetSeconds: number): void {
+    const clamped = Math.max(
+      -2.5,
+      Math.min(2.5, Number((Number.isFinite(offsetSeconds) ? offsetSeconds : 0).toFixed(1)))
+    );
+    this.emit({ lyricsTimingOffsetSeconds: clamped });
+    this.persistPrefs();
+  }
+
+  public nudgeLyricsTimingOffset(deltaSeconds: number): void {
+    this.setLyricsTimingOffset(this.state.lyricsTimingOffsetSeconds + deltaSeconds);
   }
 
   public async setLyricsTranslation(lang: LyricsTranslateLang): Promise<void> {
@@ -1736,6 +2121,155 @@ export class AuroraAudioEngine {
     }
   }
 
+  public play(): void {
+    void this.smoothResume();
+  }
+
+  public pause(): void {
+    this.smoothPause();
+  }
+
+  public smoothPause(durationMs = 220): void {
+    if (!window.auroraAPI) {
+      this.pausedWhileLoading = false;
+      this.emit({ isPlaying: false });
+      return;
+    }
+    if (this.isFadingPause) {
+      if (this.state.isLoadingStream) this.pausedWhileLoading = true;
+      return;
+    }
+
+    // Always cancel any pending smoothResume / fade-in even if audio is currently paused or still loading
+    const fGen = ++this.fadeGeneration;
+    this.clearActiveFadeTimer();
+    this.pendingFadeInOnPlaying = false;
+    if (this.state.isLoadingStream) {
+      this.pausedWhileLoading = true;
+    }
+
+    if (this.audio.paused) {
+      if (this.state.isPlaying) this.emit({ isPlaying: false });
+      this.setMediaSessionPlaybackState('paused');
+      return;
+    }
+
+    this.cancelPendingCrossfade();
+    this.isFadingPause = true;
+    this.emit({ isPlaying: false });
+    this.setMediaSessionPlaybackState('paused');
+    this.syncSpatial8DLFO();
+
+    if (this.gainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      const cur = this.safeCurrentGain(1.0);
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(cur, now);
+      this.gainNode.gain.exponentialRampToValueAtTime(0.001, now + durationMs / 1000);
+      this.activeFadeTimer = window.setTimeout(() => {
+        if (fGen !== this.fadeGeneration) return;
+        this.activeFadeTimer = null;
+        this.isFadingPause = false;
+        this.audio.pause();
+        if (this.gainNode && this.audioCtx) {
+          const t = this.audioCtx.currentTime;
+          this.gainNode.gain.cancelScheduledValues(t);
+          this.gainNode.gain.setValueAtTime(0.001, t);
+        }
+      }, durationMs);
+    } else {
+      const startVol = Math.max(0.001, this.audio.volume || this.currentTargetVolume());
+      this.runFallbackVolumeRamp(startVol, 0.001, durationMs, fGen, () => {
+        this.isFadingPause = false;
+        this.audio.pause();
+        this.audio.volume = this.currentTargetVolume();
+      });
+    }
+  }
+
+  public async smoothResume(durationMs = 180): Promise<void> {
+    this.pausedWhileLoading = false;
+    if (!this.state.currentTrack) {
+      const fallback = this.state.homeShelves.flatMap((s) => s.tracks)[0] || DEMO_TRACKS[0];
+      if (fallback) void this.playTrack(fallback, this.state.homeShelves.flatMap((s) => s.tracks), 'home');
+      return;
+    }
+    if (!window.auroraAPI) {
+      this.emit({ isPlaying: true });
+      return;
+    }
+    // If stream is currently resolving, clearing pausedWhileLoading lets loadAndStartTrack start playback cleanly
+    if (this.state.isLoadingStream && this.audio.paused) {
+      return;
+    }
+    // Idempotent: already playing cleanly
+    if (!this.audio.paused && !this.isFadingPause) {
+      if (!this.state.isPlaying) this.emit({ isPlaying: true });
+      return;
+    }
+
+    const wasMidFadeOut = this.isFadingPause;
+    const fGen = ++this.fadeGeneration;
+    this.clearActiveFadeTimer();
+    this.isFadingPause = false;
+    this.pendingFadeInOnPlaying = false;
+    this.ensureAudioGraph();
+
+    if (!this.audio.src) {
+      void this.loadAndStartTrack(this.state.currentTrack, true);
+      return;
+    }
+
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      await this.audioCtx.resume().catch(() => undefined);
+      if (fGen !== this.fadeGeneration) return;
+    }
+
+    const targetVol = this.currentTargetVolume();
+    if (this.gainNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      const startGain = wasMidFadeOut ? this.safeCurrentGain(0.001) : 0.001;
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(startGain, now);
+    } else {
+      const startVol = wasMidFadeOut
+        ? Math.max(0.001, Math.min(targetVol, this.audio.volume))
+        : Math.min(targetVol, 0.001);
+      this.audio.volume = startVol;
+    }
+
+    if (this.audio.paused) {
+      try {
+        await this.audio.play();
+      } catch {
+        return;
+      }
+      if (fGen !== this.fadeGeneration) return;
+    } else if (wasMidFadeOut) {
+      this.lastTickTimestamp = Date.now();
+      this.emit({ isPlaying: true, playbackError: null });
+      this.setMediaSessionPlaybackState('playing');
+      this.updateMediaSessionPositionState();
+      this.startPlaybackClock();
+      this.syncSpatial8DLFO();
+      this.syncAudioEnergyLoop();
+      this.broadcastSyncIfHost();
+    }
+
+    // Ramp smoothly UP only AFTER playback has started
+    if (this.gainNode && this.audioCtx) {
+      const t = this.audioCtx.currentTime;
+      const cur = this.safeCurrentGain(0.001);
+      this.gainNode.gain.cancelScheduledValues(t);
+      this.gainNode.gain.setValueAtTime(cur, t);
+      this.gainNode.gain.exponentialRampToValueAtTime(1.0, t + durationMs / 1000);
+    } else if (targetVol <= 0.001) {
+      this.audio.volume = 0;
+    } else {
+      this.runFallbackVolumeRamp(Math.max(0.001, this.audio.volume), targetVol, durationMs, fGen);
+    }
+  }
+
   public togglePlayPause(): void {
     if (!this.state.currentTrack) {
       const fallback = this.state.homeShelves.flatMap((s) => s.tracks)[0] || DEMO_TRACKS[0];
@@ -1746,20 +2280,16 @@ export class AuroraAudioEngine {
       this.emit({ isPlaying: !this.state.isPlaying });
       return;
     }
-    this.ensureAudioGraph();
-    if (this.audio.paused) {
-      if (!this.audio.src) {
-        void this.loadAndStartTrack(this.state.currentTrack, true);
-      } else {
-        this.safePlayAudio();
-      }
+    if (this.audio.paused || this.isFadingPause) {
+      void this.smoothResume();
     } else {
-      this.audio.pause();
+      this.smoothPause();
     }
   }
 
   public retryCurrentStream(): void {
     if (this.state.currentTrack) {
+      this.pausedWhileLoading = false;
       this.streamAutoRetryTrackId = null;
       this.streamAutoRetryCount = 0;
       this.preloadedStreams.delete(this.state.currentTrack.id);
@@ -1798,6 +2328,9 @@ export class AuroraAudioEngine {
       if (forcePlay) this.emit({ isPlaying: true });
       return;
     }
+    if (forcePlay) {
+      this.pausedWhileLoading = false;
+    }
     if (this.state.isLoadingStream) {
       this.pendingSeekSeconds = clamped;
       return;
@@ -1811,17 +2344,35 @@ export class AuroraAudioEngine {
     if (this.audio.readyState < 1) {
       this.pendingSeekSeconds = clamped;
       if (shouldResume) {
+        this.cancelActiveFade();
         this.ensureAudioGraph();
-        this.safePlayAudio();
+        void this.smoothResume(120);
       }
       return;
     }
     try {
-      this.audio.currentTime = clamped;
+      // Micro-duck 25ms across seek jump when actively playing (and not waiting on initial fade-in) to eliminate click/pop
+      if (
+        !this.audio.paused &&
+        !this.isFadingPause &&
+        !this.pendingFadeInOnPlaying &&
+        this.gainNode &&
+        this.audioCtx
+      ) {
+        const now = this.audioCtx.currentTime;
+        const cur = this.safeCurrentGain(1.0);
+        this.gainNode.gain.cancelScheduledValues(now);
+        this.gainNode.gain.setValueAtTime(cur, now);
+        this.gainNode.gain.linearRampToValueAtTime(0.05, now + 0.01);
+        this.audio.currentTime = clamped;
+        this.gainNode.gain.linearRampToValueAtTime(1.0, now + 0.035);
+      } else {
+        this.audio.currentTime = clamped;
+      }
       if (shouldResume) {
         this.ensureAudioGraph();
-        if (this.audio.paused) {
-          this.safePlayAudio();
+        if (this.audio.paused || this.isFadingPause) {
+          void this.smoothResume(120);
         }
       }
       this.broadcastSyncIfHost();
@@ -1834,68 +2385,145 @@ export class AuroraAudioEngine {
     this.commitSeek(targetSeconds, true);
   }
 
+  private async ensureResolvedQueueTrackAt(index: number): Promise<Track | null> {
+    const raw = this.state.queue[index];
+    if (!raw) return null;
+    if (!(raw.source === 'spotify' && raw.id.startsWith('sp_'))) return raw;
+    const resolved = await this.resolvePlayableTrack(raw);
+    if (!resolved) return null;
+    const nextQueue = this.state.queue.map((t, i) => (i === index ? resolved : t));
+    this.originalPlaylistOrder = this.originalPlaylistOrder.map((t) => (t.id === raw.id ? resolved : t));
+    this.emit({ queue: nextQueue });
+    return resolved;
+  }
+
   public async nextTrack(fromAutoAdvance = false, fromCrossfade = false): Promise<void> {
     this.cancelPendingCrossfade();
     if (this.state.queue.length === 0) return;
-    let nextIdx = this.state.currentIndex + 1;
-    if (nextIdx >= this.state.queue.length) {
-      if (this.state.repeatMode === 'all') {
-        nextIdx = 0;
-      } else if (this.state.autoplayEnabled && this.state.currentTrack) {
-        await this.hydrateSmartQueueTail(this.state.currentTrack, this.activeQueueSource);
-        if (this.state.currentIndex + 1 < this.state.queue.length) {
-          nextIdx = this.state.currentIndex + 1;
-        } else if (!fromAutoAdvance) {
+    if (this.nextTrackInFlight && fromAutoAdvance) return;
+
+    const myNavGen = ++this.navGeneration;
+    this.nextTrackInFlight = true;
+    try {
+      // Fix manual Next on 1-track queue (including repeatMode === 'one')
+      if (!fromAutoAdvance && this.state.queue.length === 1) {
+        if (this.state.autoplayEnabled && this.state.currentTrack && this.state.repeatMode !== 'one') {
+          await this.hydrateSmartQueueTail(this.state.currentTrack, this.activeQueueSource, true);
+          if (myNavGen !== this.navGeneration) return;
+        }
+        if (this.state.queue.length <= 1) {
+          this.commitSeek(0, true);
+          return;
+        }
+      }
+
+      let nextIdx = this.state.currentIndex + 1;
+      if (nextIdx >= this.state.queue.length) {
+        if (this.state.repeatMode === 'all') {
+          nextIdx = 0;
+        } else if (this.state.autoplayEnabled && this.state.currentTrack) {
+          await this.hydrateSmartQueueTail(this.state.currentTrack, this.activeQueueSource, true);
+          if (myNavGen !== this.navGeneration) return;
+          if (this.state.currentIndex + 1 < this.state.queue.length) {
+            nextIdx = this.state.currentIndex + 1;
+          } else if (!fromAutoAdvance) {
+            nextIdx = 0;
+          } else {
+            this.setMediaSessionPlaybackState('paused');
+            this.emit({ isPlaying: false });
+            return;
+          }
+        } else if (!fromAutoAdvance && this.state.queue.length > 1) {
           nextIdx = 0;
         } else {
           this.setMediaSessionPlaybackState('paused');
           this.emit({ isPlaying: false });
           return;
         }
-      } else if (!fromAutoAdvance && this.state.queue.length > 1) {
-        nextIdx = 0;
-      } else {
+      }
+
+      // Skip past any unresolvable Spotify placeholder entries instead of stalling silently
+      let resolvedIdx = nextIdx;
+      let target: Track | null = null;
+      const maxAttempts = Math.min(this.state.queue.length, 6);
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const candidateIdx =
+          attempt === 0
+            ? nextIdx
+            : nextIdx + attempt < this.state.queue.length
+              ? nextIdx + attempt
+              : this.state.repeatMode === 'all'
+                ? (nextIdx + attempt) % this.state.queue.length
+                : -1;
+        if (candidateIdx < 0 || candidateIdx >= this.state.queue.length) break;
+        const candidate = await this.ensureResolvedQueueTrackAt(candidateIdx);
+        if (myNavGen !== this.navGeneration) return;
+        if (candidate) {
+          resolvedIdx = candidateIdx;
+          target = candidate;
+          break;
+        }
+      }
+      if (!target) {
         this.setMediaSessionPlaybackState('paused');
-        this.emit({ isPlaying: false });
+        this.emit({
+          isPlaying: false,
+          playbackError: 'Tidak dapat memutar lagu berikutnya di antrean.',
+        });
         return;
       }
+
+      this.pausedWhileLoading = false;
+      this.manualUpNextIDs.delete(target.id);
+      this.streamAutoRetryTrackId = null;
+      this.streamAutoRetryCount = 0;
+      this.recordSessionPlayed(target.id);
+      this.emit({
+        currentTrack: target,
+        currentIndex: resolvedIdx,
+        currentTime: 0,
+        duration: target.durationSeconds || 0,
+        translatedLines: null,
+        translateLang: 'off',
+      });
+      await this.loadAndStartTrack(target, false, null, fromCrossfade);
+      if (myNavGen !== this.navGeneration) return;
+      void this.preloadNextTrack();
+    } finally {
+      if (myNavGen === this.navGeneration) {
+        this.nextTrackInFlight = false;
+      }
     }
-    const target = this.state.queue[nextIdx];
-    if (!target) return;
-    this.streamAutoRetryTrackId = null;
-    this.streamAutoRetryCount = 0;
-    this.recentlyPlayedSessionIDs.add(target.id);
-    this.emit({
-      currentTrack: target,
-      currentIndex: nextIdx,
-      currentTime: 0,
-      duration: target.durationSeconds || 0,
-      translatedLines: null,
-      translateLang: 'off',
-    });
-    await this.loadAndStartTrack(target, false, null, fromCrossfade);
-    void this.preloadNextTrack();
   }
 
   public async previousTrack(): Promise<void> {
     this.cancelPendingCrossfade();
-    if (this.state.currentTime > 3.5) {
+    const liveTime =
+      Number.isFinite(this.audio.currentTime) && this.audio.currentTime > 0
+        ? this.audio.currentTime
+        : this.state.currentTime;
+    if (liveTime > 3.5) {
       this.commitSeek(0);
       return;
     }
     if (this.state.queue.length === 0) return;
-    if (this.state.currentIndex === 0 && this.state.repeatMode !== 'all') {
+    if (this.state.currentIndex <= 0 && this.state.repeatMode !== 'all') {
       this.commitSeek(0);
       return;
     }
+    const myNavGen = ++this.navGeneration;
     const prevIdx =
       this.state.currentIndex > 0
         ? this.state.currentIndex - 1
         : this.state.queue.length - 1;
-    const target = this.state.queue[prevIdx];
-    if (!target) return;
+    const target = await this.ensureResolvedQueueTrackAt(prevIdx);
+    if (myNavGen !== this.navGeneration || !target) return;
+
+    this.pausedWhileLoading = false;
+    this.manualUpNextIDs.delete(target.id);
     this.streamAutoRetryTrackId = null;
     this.streamAutoRetryCount = 0;
+    this.recordSessionPlayed(target.id);
     this.emit({
       currentTrack: target,
       currentIndex: prevIdx,
@@ -1905,15 +2533,22 @@ export class AuroraAudioEngine {
       translateLang: 'off',
     });
     await this.loadAndStartTrack(target);
+    if (myNavGen !== this.navGeneration) return;
+    void this.preloadNextTrack();
   }
 
   public async jumpToQueueIndex(index: number): Promise<void> {
     this.cancelPendingCrossfade();
-    const target = this.state.queue[index];
-    if (!target) return;
+    if (index < 0 || index >= this.state.queue.length) return;
+    const myNavGen = ++this.navGeneration;
+    const target = await this.ensureResolvedQueueTrackAt(index);
+    if (myNavGen !== this.navGeneration || !target) return;
+
+    this.pausedWhileLoading = false;
+    this.manualUpNextIDs.delete(target.id);
     this.streamAutoRetryTrackId = null;
     this.streamAutoRetryCount = 0;
-    this.recentlyPlayedSessionIDs.add(target.id);
+    this.recordSessionPlayed(target.id);
     this.emit({
       currentTrack: target,
       currentIndex: index,
@@ -1923,6 +2558,7 @@ export class AuroraAudioEngine {
       translateLang: 'off',
     });
     await this.loadAndStartTrack(target);
+    if (myNavGen !== this.navGeneration) return;
     void this.preloadNextTrack();
   }
 
@@ -1935,10 +2571,40 @@ export class AuroraAudioEngine {
     }
     const currentId = this.state.currentTrack?.id;
     if (track.id === currentId) return;
-    const currentIdx = this.state.currentIndex;
-    const before = this.state.queue.slice(0, currentIdx + 1);
+
+    if (this.state.queue.length === 0) {
+      this.originalPlaylistOrder = [track];
+      this.manualUpNextIDs.add(track.id);
+      this.emit({ queue: [track], currentIndex: -1 });
+      void this.preloadNextTrack();
+      return;
+    }
+
+    const currentIdx = Math.max(0, Math.min(this.state.queue.length - 1, this.state.currentIndex));
+    // Deduplicate across the ENTIRE queue (including before currentIdx) while preserving currentIndex invariant
+    const rawBefore = this.state.queue.slice(0, currentIdx + 1);
+    const before = rawBefore.filter((t, i) => i === currentIdx || t.id !== track.id);
+    const nextCurrentIdx = before.length - 1;
     const after = this.state.queue.slice(currentIdx + 1).filter((t) => t.id !== track.id);
-    this.emit({ queue: [...before, track, ...after] });
+    const nextQueue = [...before, track, ...after];
+
+    // Keep originalPlaylistOrder synced & deduplicated
+    if (this.originalPlaylistOrder.length === 0) {
+      this.originalPlaylistOrder = [...nextQueue];
+    } else {
+      const cleanedOrig = this.originalPlaylistOrder.filter((t) => t.id !== track.id);
+      const origCurIdx = currentId ? cleanedOrig.findIndex((t) => t.id === currentId) : -1;
+      if (origCurIdx >= 0) {
+        cleanedOrig.splice(origCurIdx + 1, 0, track);
+      } else {
+        cleanedOrig.push(track);
+      }
+      this.originalPlaylistOrder = cleanedOrig;
+    }
+
+    this.manualUpNextIDs.add(track.id);
+    this.emit({ queue: nextQueue, currentIndex: nextCurrentIdx });
+    void this.preloadNextTrack();
   }
 
   public addToQueue(track: Track): void {
@@ -1949,14 +2615,74 @@ export class AuroraAudioEngine {
       return;
     }
     if (this.state.queue.some((t) => t.id === track.id)) return;
-    this.emit({ queue: [...this.state.queue, track] });
+    const nextQueue = [...this.state.queue, track];
+    if (!this.originalPlaylistOrder.some((t) => t.id === track.id)) {
+      this.originalPlaylistOrder = [...this.originalPlaylistOrder, track];
+    }
+    this.emit({ queue: nextQueue });
+    if (nextQueue.length === this.state.currentIndex + 2) {
+      void this.preloadNextTrack();
+    }
   }
 
   public removeFromQueueAt(index: number): void {
     if (index < 0 || index >= this.state.queue.length || index === this.state.currentIndex) return;
+    const removed = this.state.queue[index];
     const nextQueue = this.state.queue.filter((_, idx) => idx !== index);
     const nextCurrentIdx = index < this.state.currentIndex ? this.state.currentIndex - 1 : this.state.currentIndex;
-    this.emit({ queue: nextQueue, currentIndex: nextCurrentIdx });
+    if (removed) {
+      this.originalPlaylistOrder = this.originalPlaylistOrder.filter((t) => t.id !== removed.id);
+      this.manualUpNextIDs.delete(removed.id);
+    }
+    const nextSmartIds = removed
+      ? this.state.smartInjectedTrackIDs.filter((id) => id !== removed.id)
+      : this.state.smartInjectedTrackIDs;
+    this.emit({
+      queue: nextQueue,
+      currentIndex: nextQueue.length === 0 ? -1 : nextCurrentIdx,
+      smartInjectedTrackIDs: nextSmartIds,
+    });
+    void this.preloadNextTrack();
+  }
+
+  public reorderQueueItem(fromIndex: number, toIndex: number): void {
+    const cur = this.state.currentIndex;
+    if (
+      fromIndex === toIndex ||
+      fromIndex <= cur ||
+      toIndex <= cur ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= this.state.queue.length ||
+      toIndex >= this.state.queue.length
+    ) {
+      return;
+    }
+    const nextQueue = [...this.state.queue];
+    const [moved] = nextQueue.splice(fromIndex, 1);
+    nextQueue.splice(toIndex, 0, moved);
+    if (this.state.shuffleMode === 'off') {
+      this.originalPlaylistOrder = [...nextQueue];
+    }
+    this.emit({ queue: nextQueue });
+    void this.preloadNextTrack();
+  }
+
+  public clearUpNext(): void {
+    if (this.state.queue.length === 0) return;
+    const cur = this.state.currentIndex;
+    const kept = cur >= 0 ? this.state.queue.slice(0, cur + 1) : [];
+    const keptIds = new Set(kept.map((t) => t.id));
+    this.manualUpNextIDs.clear();
+    this.originalPlaylistOrder = this.originalPlaylistOrder.filter((t) => keptIds.has(t.id));
+    if (this.originalPlaylistOrder.length === 0 && kept.length > 0) {
+      this.originalPlaylistOrder = [...kept];
+    }
+    this.emit({
+      queue: kept,
+      smartInjectedTrackIDs: this.state.smartInjectedTrackIDs.filter((id) => keptIds.has(id)),
+    });
+    void this.preloadNextTrack();
   }
 
   public cycleShuffleMode(): void {
@@ -1964,56 +2690,106 @@ export class AuroraAudioEngine {
     const nextMode = order[(order.indexOf(this.state.shuffleMode) + 1) % order.length];
     const current = this.state.currentTrack;
 
+    // Always initialize originalPlaylistOrder if empty so shuffle never loses track list
+    if (this.originalPlaylistOrder.length === 0 && this.state.queue.length > 0) {
+      const smartSet = new Set(this.state.smartInjectedTrackIDs);
+      const base = this.state.queue.filter((t) => !smartSet.has(t.id) || t.id === current?.id);
+      this.originalPlaylistOrder = base.length > 0 ? [...base] : [...this.state.queue];
+    }
+
     if (!current || this.originalPlaylistOrder.length === 0) {
       this.emit({ shuffleMode: nextMode });
       this.persistPrefs();
       return;
     }
 
+    const curIdx = Math.max(0, Math.min(this.state.queue.length - 1, this.state.currentIndex));
+    const backHistory = this.state.queue.slice(0, curIdx + 1);
+    const backHistoryIds = new Set(backHistory.map((t) => t.id));
+    const manualPinned = this.state.queue
+      .slice(curIdx + 1)
+      .filter((t) => this.manualUpNextIDs.has(t.id) && !backHistoryIds.has(t.id));
+    const lockedIds = new Set([...backHistoryIds, ...manualPinned.map((t) => t.id)]);
+
     if (nextMode === 'off') {
       const hasCurrent = this.originalPlaylistOrder.some((t) => t.id === current.id);
-      const restored = hasCurrent
-        ? [...this.originalPlaylistOrder]
-        : [current, ...this.originalPlaylistOrder];
-      const idx = Math.max(
+      let baseRestored: Track[];
+      if (hasCurrent) {
+        baseRestored = [...this.originalPlaylistOrder];
+      } else {
+        // Preserve Back history before a smart-injected track, then append remaining original order
+        const prevHistory = this.state.queue.slice(0, curIdx);
+        const prefixIds = new Set([...prevHistory.map((t) => t.id), current.id]);
+        const remainingOriginal = this.originalPlaylistOrder.filter((t) => !prefixIds.has(t.id));
+        baseRestored = [...prevHistory, current, ...remainingOriginal];
+      }
+      const restoredWithoutManual = baseRestored.filter(
+        (t) => t.id === current.id || !this.manualUpNextIDs.has(t.id)
+      );
+      const curPos = Math.max(
+        0,
+        restoredWithoutManual.findIndex((t) => t.id === current.id)
+      );
+      const restored = [
+        ...restoredWithoutManual.slice(0, curPos + 1),
+        ...manualPinned.filter((m) => m.id !== current.id),
+        ...restoredWithoutManual.slice(curPos + 1),
+      ];
+      const finalIdx = Math.max(
         0,
         restored.findIndex((t) => t.id === current.id)
       );
       this.emit({
         shuffleMode: 'off',
         queue: restored,
-        currentIndex: idx,
+        currentIndex: finalIdx,
         smartInjectedTrackIDs: [],
       });
     } else if (nextMode === 'standard') {
-      if (this.activeQueueSource === 'search') {
-        this.emit({ shuffleMode: 'standard' });
-        void this.hydrateSmartQueueTail(current, 'search');
-      } else {
-        const shuffled = fisherYatesShuffle(this.originalPlaylistOrder, current);
-        this.emit({
-          shuffleMode: 'standard',
-          queue: shuffled,
-          currentIndex: 0,
-          smartInjectedTrackIDs: [],
-        });
+      const poolToShuffle = this.originalPlaylistOrder.filter((t) => !lockedIds.has(t.id));
+      const shuffledTail = fisherYatesShuffleList(poolToShuffle);
+      const nextQueue = [...backHistory, ...manualPinned, ...shuffledTail];
+      const finalIdx = Math.max(
+        0,
+        nextQueue.findIndex((t) => t.id === current.id)
+      );
+      this.emit({
+        shuffleMode: 'standard',
+        queue: nextQueue,
+        currentIndex: finalIdx,
+        smartInjectedTrackIDs: [],
+      });
+      // Only hydrate radio if there are no remaining search/playlist tracks to shuffle
+      if (shuffledTail.length === 0 && manualPinned.length === 0 && this.state.autoplayEnabled) {
+        void this.hydrateSmartQueueTail(current, this.activeQueueSource, true);
       }
     } else {
-      const shuffled = smartShuffleQueue(
-        this.originalPlaylistOrder,
-        current,
-        this.state.ytHistory,
-        new Set(this.state.likedTracks.map((t) => t.id)),
-        this.recentlyPlayedSessionIDs
+      const poolToSmartShuffle = this.originalPlaylistOrder.filter((t) => !lockedIds.has(t.id));
+      const smartTail =
+        poolToSmartShuffle.length > 0
+          ? smartShuffleQueue(
+              [current, ...poolToSmartShuffle],
+              current,
+              this.state.ytHistory,
+              new Set(this.state.likedTracks.map((t) => t.id)),
+              this.recentlyPlayedSessionIDs,
+              this.getPlayCountMap()
+            ).slice(1)
+          : [];
+      const nextQueue = [...backHistory, ...manualPinned, ...smartTail];
+      const finalIdx = Math.max(
+        0,
+        nextQueue.findIndex((t) => t.id === current.id)
       );
       this.emit({
         shuffleMode: 'smart',
-        queue: shuffled,
-        currentIndex: 0,
+        queue: nextQueue,
+        currentIndex: finalIdx,
       });
-      void this.hydrateSmartQueueTail(current, this.activeQueueSource);
+      void this.hydrateSmartQueueTail(current, this.activeQueueSource, false);
     }
     this.persistPrefs();
+    void this.preloadNextTrack();
   }
 
   public cycleRepeatMode(): void {
@@ -2021,6 +2797,9 @@ export class AuroraAudioEngine {
     const next = order[(order.indexOf(this.state.repeatMode) + 1) % order.length];
     this.emit({ repeatMode: next });
     this.persistPrefs();
+    if (next === 'all') {
+      void this.preloadNextTrack();
+    }
   }
 
   public setVolume(vol: number): void {
@@ -2231,20 +3010,25 @@ export class AuroraAudioEngine {
       window.clearInterval(this.sleepTimerHandle);
       this.sleepTimerHandle = null;
     }
-    if (!minutes || minutes <= 0) {
+    if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
+      this.sleepTimerEndAt = null;
       this.emit({ sleepTimerRemainingSeconds: null });
       return;
     }
-    this.emit({ sleepTimerRemainingSeconds: minutes * 60 });
+    const endAt = Date.now() + minutes * 60_000;
+    this.sleepTimerEndAt = endAt;
+    this.emit({ sleepTimerRemainingSeconds: Math.ceil((endAt - Date.now()) / 1000) });
     this.sleepTimerHandle = window.setInterval(() => {
-      const rem = (this.state.sleepTimerRemainingSeconds ?? 0) - 1;
+      if (this.sleepTimerEndAt === null) return;
+      const rem = Math.ceil((this.sleepTimerEndAt - Date.now()) / 1000);
       if (rem <= 0) {
         if (this.sleepTimerHandle) window.clearInterval(this.sleepTimerHandle);
         this.sleepTimerHandle = null;
+        this.sleepTimerEndAt = null;
         this.cancelPendingCrossfade();
-        this.audio.pause();
-        this.emit({ sleepTimerRemainingSeconds: null, isPlaying: false });
-      } else {
+        this.emit({ sleepTimerRemainingSeconds: null });
+        this.smoothPause();
+      } else if (rem !== this.state.sleepTimerRemainingSeconds) {
         this.emit({ sleepTimerRemainingSeconds: rem });
       }
     }, 1000);
@@ -2629,16 +3413,15 @@ export class AuroraAudioEngine {
 
       if (!payload.isPlaying) {
         this.resetListenSyncNudge();
-        if (!this.audio.paused) this.audio.pause();
+        if (!this.audio.paused && !this.isFadingPause) this.smoothPause();
         if (Math.abs((this.audio.currentTime || 0) - targetPosition) > 0.45) {
           this.commitSeek(targetPosition, false);
         }
         return;
       }
 
-      if (this.audio.paused && this.state.currentTrack) {
-        this.ensureAudioGraph();
-        this.safePlayAudio();
+      if ((this.audio.paused || this.isFadingPause) && this.state.currentTrack) {
+        void this.smoothResume();
       }
 
       const localPosition = this.audio.currentTime || 0;

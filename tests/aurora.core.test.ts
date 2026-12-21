@@ -3,10 +3,12 @@ import os from 'os';
 import path from 'path';
 import { describe, it, expect, vi } from 'vitest';
 import {
+  analyzeTrackTheme,
   curateNextTracks,
   extractVibeTags,
   interleaveSmartRecommendations,
   smartShuffleQueue,
+  themeCompatibility,
 } from '../src/core/smartQueueCurator';
 import {
   generateChordChart,
@@ -16,6 +18,7 @@ import {
 } from '../src/core/guitarChordService';
 import { buildTrackLyrics, findActiveLyricIndex, parseLRC } from '../src/core/lrcParser';
 import {
+  cleanArtistForLyrics,
   evaluateLyricsCandidate,
   evaluateRelaxedLyricsCandidate,
   isInstrumentalTrackTitle,
@@ -79,6 +82,7 @@ import {
 import {
   buildAllowedCookieHeader,
   extractYTMusicLyricsFromBrowse,
+  extractYTMusicLyricsPayloadFromBrowse,
   filterAllowedYTMusicCookies,
   INNERTUBE_PROFILES,
   innerTubePost,
@@ -137,7 +141,7 @@ function buildMinimalMP4(timescale: number, durationTicks: number, includeMvex: 
   return moov;
 }
 
-describe('Aurora Windows v1.5.0 Core Engine Tests', () => {
+describe('Aurora Windows v1.6.0 Core Engine Tests', () => {
   it('provides 12 Auralys audio effect templates including 8D Audio and Slowed + Reverb', () => {
     expect(AUDIO_EFFECT_TEMPLATES.length).toBeGreaterThanOrEqual(12);
     const eightD = AUDIO_EFFECT_TEMPLATES.find((t) => t.id === 'audio8d');
@@ -166,7 +170,8 @@ describe('Aurora Windows v1.5.0 Core Engine Tests', () => {
         lrcDurationSeconds: 180,
         source: 'LRCLIB Synced',
       },
-      216
+      216,
+      'Lagu Contoh (Slowed)'
     );
     expect(slowed?.isSynced).toBe(true);
     expect(slowed?.lines[0]?.timeSeconds).toBeCloseTo(12.0, 1);
@@ -1268,6 +1273,625 @@ describe('Aurora Windows v1.5.0 Core Engine Tests', () => {
       fire('error');
       await new Promise((r) => setTimeout(r, 20));
       expect(resolveStream).toHaveBeenCalledTimes(3);
+    } finally {
+      engine?.dispose();
+      (globalThis as any).window = prevWindow;
+      (globalThis as any).Audio = prevAudio;
+      (globalThis as any).localStorage = prevLocalStorage;
+    }
+  });
+
+  it('rejects off-theme history/liked tracks in theme-aware Smart Shuffle while keeping on-theme history and spacing artists', () => {
+    const seed = makeTrack('seed_galau', 'Satu Bulan (Akustik)', 'Bernadya', 210, 80_000_000);
+    const matchingRadio = makeTrack('rad_1', 'Sial', 'Mahalini', 235, 110_000_000);
+    const matchingHistory = makeTrack('hist_galau', 'Hati-Hati di Jalan', 'Tulus', 240, 150_000_000);
+    const offThemeMetal = makeTrack('hist_metal', 'Psychosocial (Heavy Metal)', 'Slipknot', 280, 200_000_000);
+    const offThemeKoplo = makeTrack('hist_koplo', 'Rungkad (Dangdut Koplo)', 'Happy Asmara', 240, 120_000_000);
+
+    // Opposite energy + disjoint clusters produce low compatibility (< 0.45)
+    const seedProfile = analyzeTrackTheme(seed);
+    const metalProfile = analyzeTrackTheme(offThemeMetal);
+    const koploProfile = analyzeTrackTheme(offThemeKoplo);
+    const galauProfile = analyzeTrackTheme(matchingHistory);
+    expect(themeCompatibility(seedProfile, galauProfile)).toBeGreaterThanOrEqual(0.6);
+    expect(themeCompatibility(seedProfile, metalProfile)).toBeLessThan(0.35);
+    expect(themeCompatibility(seedProfile, koploProfile)).toBeLessThan(0.35);
+
+    const curated = curateNextTracks(
+      {
+        seed,
+        radioCandidates: [matchingRadio],
+        ytMusicHistory: [offThemeMetal, offThemeKoplo, matchingHistory],
+        likedTrackIDs: new Set(['hist_metal', 'hist_koplo', 'hist_galau']),
+        localRecent: [offThemeKoplo],
+        recentlyPlayedSessionIDs: new Set(),
+        allowJitter: false,
+      },
+      10
+    );
+
+    // Off-theme history & liked songs MUST NEVER hijack a calm galau ballad queue!
+    expect(curated.some((t) => t.id === 'hist_metal')).toBe(false);
+    expect(curated.some((t) => t.id === 'hist_koplo')).toBe(false);
+    expect(curated.some((t) => t.id === 'rad_1')).toBe(true);
+    expect(curated.some((t) => t.id === 'hist_galau')).toBe(true);
+
+    // smartShuffleQueue enforces artist-spacing interleave pass (no consecutive same primary artist when avoidable)
+    const playlist = [
+      makeTrack('s0', 'Intro Ballad', 'Artist A'),
+      makeTrack('s1', 'Song A1', 'Artist A'),
+      makeTrack('s2', 'Song A2', 'Artist A'),
+      makeTrack('s3', 'Song A3', 'Artist A'),
+      makeTrack('s4', 'Song B1', 'Artist B'),
+      makeTrack('s5', 'Song C1', 'Artist C'),
+      makeTrack('s6', 'Song D1', 'Artist D'),
+    ];
+    const shuffled = smartShuffleQueue(playlist, playlist[0], [], new Set(), new Set(), undefined, false);
+    expect(shuffled[0]?.id).toBe('s0');
+    expect(shuffled.length).toBe(playlist.length);
+    for (let i = 1; i < shuffled.length; i++) {
+      expect(shuffled[i].artist).not.toBe(shuffled[i - 1].artist);
+    }
+  });
+
+  it('parses LRC [offset:], colon fractions, ELRC <mm:ss.xx> words, skips MV scaling, preserves & bands, and extracts synced YT timedLyricsData', () => {
+    // 1) [offset:+500] shifts timestamps 0.5s earlier, [mm:ss:xx] colon fractions & ELRC <mm:ss.xx> tags
+    const elrc = [
+      '[offset:+500]',
+      '[00:10.50]<00:10.50>Hello <00:11.00>world <00:11.50>tonight',
+      '[00:14:50]Second line with colon fraction',
+      '[00:16.00]',
+      '[00:18.00]Short blank before this must NOT create filler',
+      '[00:22.00]',
+      '[00:28.50]After real 6.5s gap breather appears',
+      '[00:35.00]',
+    ].join('\n');
+
+    const lines = parseLRC(elrc);
+    expect(lines[0]?.timeSeconds).toBeCloseTo(10.0, 2);
+    expect(lines[0]?.text).toBe('Hello world tonight');
+    expect(lines[0]?.text).not.toContain('<');
+    expect(lines[0]?.words?.length).toBe(3);
+    expect(lines[0]?.words?.[1]?.timeSeconds).toBeCloseTo(10.5, 2);
+
+    expect(lines[1]?.timeSeconds).toBeCloseTo(14.0, 2);
+    // Short 2s blank at 00:16.00 -> NOT emitted; 6.5s blank at 00:22.00 -> emitted as '•••'; trailing 00:35.00 -> NOT emitted
+    expect(lines.filter((l) => l.text === '•••').length).toBe(1);
+    expect(lines[lines.length - 1]?.text).toBe('After real 6.5s gap breather appears');
+
+    // Binary search findActiveLyricIndex with unified 0.15 * playbackRate lead & user calibration offset
+    expect(findActiveLyricIndex(lines, 9.9, 1.0, 0)).toBe(0);
+    expect(findActiveLyricIndex(lines, 13.5, 1.0, 0.4)).toBe(1);
+
+    // 2) CRITICAL: Normal Music Video with longer duration (intro/outro) MUST NOT linearly stretch studio lyrics!
+    const mvLyrics = buildTrackLyrics(
+      {
+        syncedLrc: '[00:10.00]Satu\n[00:20.00]Dua\n[00:30.00]Tiga\n[00:40.00]Empat',
+        lrcDurationSeconds: 180,
+        source: 'LRCLIB Synced',
+      },
+      230,
+      'Blinding Lights (Official Music Video)'
+    );
+    expect(mvLyrics?.isSynced).toBe(true);
+    expect(mvLyrics?.lines[0]?.timeSeconds).toBeCloseTo(10.0, 2);
+    expect(mvLyrics?.lines[3]?.timeSeconds).toBeCloseTo(40.0, 2);
+
+    // 3) Preserves '&' band names and cleans VEVO/Official/Topic/Records + Tier 1 dash-title split
+    expect(cleanArtistForLyrics('Simon & Garfunkel - Topic')).toBe('Simon & Garfunkel');
+    expect(cleanArtistForLyrics('Above & Beyond Official')).toBe('Above & Beyond');
+    expect(cleanArtistForLyrics('TheWeekndVEVO')).toBe('TheWeekndVEVO');
+    expect(cleanArtistForLyrics('The Weeknd VEVO')).toBe('The Weeknd');
+    expect(
+      evaluateLyricsCandidate('The Weeknd - Blinding Lights (Official Audio)', 'Random Uploader', 200, {
+        trackName: 'Blinding Lights',
+        artistName: 'The Weeknd',
+        duration: 201,
+        syncedLyrics: '[00:10.00]A\n[00:20.00]B\n[00:30.00]C\n[00:40.00]D',
+      }).valid
+    ).toBe(true);
+
+    // 4) YT Music timedLyricsData with cueRange.startTimeMilliseconds extracts as synced LRC (isSynced === true)
+    const ytTimedBrowse = {
+      contents: {
+        timedLyricsRenderer: {
+          timedLyricsData: [
+            { lyricLine: 'First synced line', cueRange: { startTimeMilliseconds: '12340' } },
+            { lyricLine: 'Second synced line', cueRange: { startTimeMilliseconds: '16500' } },
+            { lyricLine: 'Third synced line', cueRange: { startTimeMilliseconds: '21000' } },
+            { lyricLine: 'Fourth synced line', cueRange: { startTimeMilliseconds: '25800' } },
+          ],
+        },
+      },
+    };
+    const ytLrc = extractYTMusicLyricsFromBrowse(ytTimedBrowse);
+    expect(ytLrc).toContain('[00:12.34]First synced line');
+    const ytPayload = extractYTMusicLyricsPayloadFromBrowse(ytTimedBrowse);
+    expect(ytPayload?.syncedLrc).toBeTruthy();
+    const builtYt = buildTrackLyrics(ytPayload, 200, 'Some Song');
+    expect(builtYt?.isSynced).toBe(true);
+    expect(builtYt?.lines[0]?.timeSeconds).toBeCloseTo(12.34, 2);
+  });
+
+  it('handles AuroraAudioEngine smooth pause/resume fades, idempotent MediaSession, shuffle/queue invariants, and normal-playlist autoplay hydration', async () => {
+    const prevWindow = (globalThis as any).window;
+    const prevAudio = (globalThis as any).Audio;
+    const prevLocalStorage = (globalThis as any).localStorage;
+    const prevNavigator = (globalThis as any).navigator;
+
+    const listeners = new Map<string, Set<() => void>>();
+    const mediaHandlers = new Map<string, (...args: any[]) => void>();
+    let srcAttr: string | null = null;
+    const volumeHistory: number[] = [];
+
+    const fakeAudio: any = {
+      crossOrigin: '',
+      preload: 'auto',
+      _volume: 0.85,
+      get volume() {
+        return this._volume;
+      },
+      set volume(v: number) {
+        this._volume = v;
+        volumeHistory.push(v);
+      },
+      playbackRate: 1,
+      currentTime: 0,
+      duration: 200,
+      readyState: 4,
+      paused: true,
+      get src() {
+        return srcAttr ?? '';
+      },
+      set src(v: string) {
+        srcAttr = v;
+      },
+      getAttribute(name: string) {
+        return name === 'src' ? srcAttr : null;
+      },
+      removeAttribute(name: string) {
+        if (name === 'src') srcAttr = null;
+      },
+      load() {},
+      pause: vi.fn(function (this: any) {
+        this.paused = true;
+        for (const fn of listeners.get('pause') || []) fn();
+      }),
+      play: vi.fn(async function (this: any) {
+        this.paused = false;
+        for (const fn of listeners.get('play') || []) fn();
+        for (const fn of listeners.get('playing') || []) fn();
+      }),
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+
+    const radioNextTrack = makeTrack('radio_auto_1', 'Satu Bulan (Akustik)', 'Bernadya', 210, 80_000_000);
+    const resolveStream = vi.fn(async (id: string) => ({
+      streamUrl: `http://127.0.0.1:43210/proxy/sec/stream/${id}`,
+      durationSeconds: 200,
+      bitrate: 134000,
+      badge: 'OPUS 134K',
+      isOffline: false,
+      expiresAt: Date.now() + 3600_000,
+    }));
+    const getNext = vi.fn(async () => [radioNextTrack]);
+
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    (globalThis as any).Audio = function MockAudio() {
+      return fakeAudio;
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaSession: {
+          playbackState: 'none',
+          setActionHandler: (action: string, handler: (...args: any[]) => void) => {
+            mediaHandlers.set(action, handler);
+          },
+          setPositionState: () => {},
+        },
+      },
+    });
+    (globalThis as any).window = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      auroraAPI: {
+        onMediaKey: () => () => {},
+        yt: { resolveStream, getNext },
+        lyrics: { fetch: vi.fn(async () => null), sponsorBlock: vi.fn(async () => []) },
+        sync: {
+          onStateChanged: () => () => {},
+          onRemoteSync: () => () => {},
+          broadcast: vi.fn(async () => {}),
+        },
+      },
+    };
+
+    let engine: any = null;
+    try {
+      vi.resetModules();
+      const { AuroraAudioEngine } = await import('../src/core/audioEngine');
+      engine = new AuroraAudioEngine();
+
+      const t1 = makeTrack('p1', 'Sial', 'Mahalini', 210, 90_000_000);
+      const t2 = makeTrack('p2', 'Hati-Hati di Jalan', 'Tulus', 220, 120_000_000);
+      const t3 = makeTrack('p3', 'Komang', 'Raim Laode', 215, 100_000_000);
+      const t4 = makeTrack('p4', 'Tak Segampang Itu', 'Anggi Marito', 225, 95_000_000);
+
+      // 1) Play normal 4-track playlist (wait for initial 180ms fade-in to reach full volume)
+      await engine.playTrack(t1, [t1, t2, t3, t4], 'playlist');
+      await new Promise((r) => setTimeout(r, 210));
+      expect(engine.getSnapshot().queue.map((t: Track) => t.id)).toEqual(['p1', 'p2', 'p3', 'p4']);
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+      expect(fakeAudio.volume).toBeGreaterThan(0.75);
+
+      // 2) Smooth pause ramps volume down before pausing, and mid-fade play cancels pause!
+      volumeHistory.length = 0;
+      const pauseCallsBefore = fakeAudio.pause.mock.calls.length;
+      engine.smoothPause(100);
+      expect(engine.getSnapshot().isPlaying).toBe(false);
+      // Mid-fade resume cancels the scheduled pause immediately and ramps back up!
+      await new Promise((r) => setTimeout(r, 35));
+      expect(volumeHistory.some((v) => v < 0.8)).toBe(true);
+      await engine.smoothResume(60);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(fakeAudio.pause.mock.calls.length).toBe(pauseCallsBefore);
+      expect(fakeAudio.paused).toBe(false);
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+      expect(fakeAudio.volume).toBeGreaterThan(0.75);
+
+      // Full smooth pause completes fade-out and actually pauses audio
+      engine.smoothPause(60);
+      await new Promise((r) => setTimeout(r, 110));
+      expect(fakeAudio.paused).toBe(true);
+
+      // 3) Idempotent MediaSession 'pause' and 'play' (never toggle!)
+      const pauseHandler = mediaHandlers.get('pause');
+      const playHandler = mediaHandlers.get('play');
+      expect(pauseHandler).toBeTruthy();
+      expect(playHandler).toBeTruthy();
+      pauseHandler!(); // Already paused -> MUST stay paused, NOT toggle to play!
+      await new Promise((r) => setTimeout(r, 20));
+      expect(fakeAudio.paused).toBe(true);
+
+      playHandler!(); // Resumes cleanly
+      await new Promise((r) => setTimeout(r, 30));
+      expect(fakeAudio.paused).toBe(false);
+      playHandler!(); // Already playing -> MUST stay playing, NOT toggle to pause!
+      await new Promise((r) => setTimeout(r, 30));
+      expect(fakeAudio.paused).toBe(false);
+
+      // 4) playNextInQueue & removeFromQueueAt deduplicate & sync originalPlaylistOrder
+      engine.playNextInQueue(t4);
+      expect(engine.getSnapshot().queue.map((t: Track) => t.id)).toEqual(['p1', 'p4', 'p2', 'p3']);
+      engine.removeFromQueueAt(2); // removes p2
+      expect(engine.getSnapshot().queue.map((t: Track) => t.id)).toEqual(['p1', 'p4', 'p3']);
+
+      // 5) cycleShuffleMode preserves currentTrack index invariant across off -> standard -> smart -> off
+      engine.cycleShuffleMode(); // -> standard
+      expect(engine.getSnapshot().shuffleMode).toBe('standard');
+      let snap = engine.getSnapshot();
+      expect(snap.queue[snap.currentIndex]?.id).toBe(snap.currentTrack?.id);
+
+      engine.cycleShuffleMode(); // -> smart
+      expect(engine.getSnapshot().shuffleMode).toBe('smart');
+      await new Promise((r) => setTimeout(r, 20));
+
+      engine.cycleShuffleMode(); // -> off (restores original order cleanly without removed p2!)
+      snap = engine.getSnapshot();
+      expect(snap.shuffleMode).toBe('off');
+      expect(snap.queue[snap.currentIndex]?.id).toBe(snap.currentTrack?.id);
+      expect(snap.queue.some((t: Track) => t.id === 'p2')).toBe(false);
+
+      // 6) previousTrack checks live audio.currentTime > 3.5 to restart instead of skipping
+      await engine.jumpToQueueIndex(1); // now on p4
+      fakeAudio.currentTime = 12;
+      await engine.previousTrack();
+      expect(engine.getSnapshot().currentTrack?.id).toBe('p4');
+      expect(fakeAudio.currentTime).toBe(0);
+
+      // 7) CRITICAL BUG FIX: Normal playlist (>2 tracks) reaching end with shuffleMode:'off' & autoplayEnabled:true
+      //    MUST hydrate & append curated radio tracks and play the next curated track!
+      await engine.playTrack(t1, [t1, t2, t3], 'playlist');
+      await engine.jumpToQueueIndex(2); // last track t3
+      expect(engine.getSnapshot().currentIndex).toBe(2);
+      await engine.nextTrack(true, false);
+      const afterEnd = engine.getSnapshot();
+      expect(afterEnd.queue.length).toBeGreaterThan(3);
+      expect(afterEnd.currentTrack?.id).toBe('radio_auto_1');
+      expect(afterEnd.currentIndex).toBe(3);
+
+      // 8) reorderQueueItem & clearUpNext
+      engine.addToQueue(t4);
+      engine.addToQueue(makeTrack('p5', 'Extra Song', 'Extra Artist', 200));
+      const beforeReorder = engine.getSnapshot().queue.map((t: Track) => t.id);
+      const curIdx = engine.getSnapshot().currentIndex;
+      engine.reorderQueueItem(curIdx + 1, curIdx + 2);
+      const afterReorder = engine.getSnapshot().queue.map((t: Track) => t.id);
+      expect(afterReorder[curIdx + 1]).toBe(beforeReorder[curIdx + 2]);
+      engine.clearUpNext();
+      expect(engine.getSnapshot().queue.length).toBe(curIdx + 1);
+
+      // 9) M6: turning shuffle OFF while playing a smart-injected track preserves Back history
+      //    (currently playing radio_auto_1 at index 3 after [p1, p2, p3])
+      engine.cycleShuffleMode(); // -> standard
+      engine.cycleShuffleMode(); // -> smart
+      await new Promise((r) => setTimeout(r, 20));
+      engine.cycleShuffleMode(); // -> off
+      const restoredSmart = engine.getSnapshot();
+      expect(restoredSmart.shuffleMode).toBe('off');
+      expect(restoredSmart.currentTrack?.id).toBe('radio_auto_1');
+      expect(restoredSmart.currentIndex).toBe(3);
+      expect(restoredSmart.queue.slice(0, 3).map((t: Track) => t.id)).toEqual(['p1', 'p2', 'p3']);
+      expect(restoredSmart.queue[restoredSmart.currentIndex]?.id).toBe('radio_auto_1');
+
+      // 10) HIGH-1: 'ended' under repeatMode === 'one' restarts via smoothResume and restores full volume
+      engine.cycleRepeatMode(); // off -> all
+      engine.cycleRepeatMode(); // all -> one
+      expect(engine.getSnapshot().repeatMode).toBe('one');
+      fakeAudio.paused = true;
+      fakeAudio.volume = 0.001;
+      for (const fn of listeners.get('ended') || []) fn();
+      await new Promise((r) => setTimeout(r, 170));
+      expect(fakeAudio.paused).toBe(false);
+      expect(fakeAudio.volume).toBeGreaterThan(0.75);
+
+      // 11) LOW-18: setSleepTimer guards NaN / Infinity / non-positive cleanly
+      engine.setSleepTimer(Number.NaN);
+      expect(engine.getSnapshot().sleepTimerRemainingSeconds).toBeNull();
+      engine.setSleepTimer(Number.POSITIVE_INFINITY);
+      expect(engine.getSnapshot().sleepTimerRemainingSeconds).toBeNull();
+    } finally {
+      engine?.dispose();
+      (globalThis as any).window = prevWindow;
+      (globalThis as any).Audio = prevAudio;
+      (globalThis as any).localStorage = prevLocalStorage;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: prevNavigator,
+      });
+    }
+  });
+
+  it('enforces strict sparse-metadata theme gating (M7), excludes 8D/Reverb from speed scaling (M8), and rejects null/duplicate YT timedLyricsData (M1)', () => {
+    // M7: Two generic English tracks without cluster/vibe signals MUST NOT pass the off-radio theme gate
+    const genericSeed = makeTrack('gen_seed', 'Midnight Drive Home', 'Lisa & Friends', 210, 5_000_000);
+    const unrelatedHistory = makeTrack('gen_hist', 'Morning Crush Walk', 'Ran Away Band', 205, 8_000_000);
+    const radioMatch = makeTrack('gen_rad', 'Radio Matched Song', 'Radio Artist', 200, 10_000_000);
+
+    // Noisy tokens ('drive', 'lisa', 'crush', 'ran') must NOT misclassify generic English songs
+    expect(analyzeTrackTheme(genericSeed).clusters.size).toBe(0);
+    expect(analyzeTrackTheme(unrelatedHistory).clusters.size).toBe(0);
+    expect(themeCompatibility(analyzeTrackTheme(genericSeed), analyzeTrackTheme(unrelatedHistory))).toBeLessThan(0.45);
+
+    const curated = curateNextTracks(
+      {
+        seed: genericSeed,
+        radioCandidates: [radioMatch],
+        ytMusicHistory: [unrelatedHistory],
+        likedTrackIDs: new Set(['gen_hist']),
+        localRecent: [unrelatedHistory],
+        recentlyPlayedSessionIDs: new Set(),
+        allowJitter: false,
+      },
+      10
+    );
+    expect(curated.some((t) => t.id === 'gen_hist')).toBe(false);
+    expect(curated.some((t) => t.id === 'gen_rad')).toBe(true);
+
+    // M8: Standalone 8D / Reverb titles must NOT scale LRC timestamps linearly; genuine Slowed still scales
+    const sampleLrc = '[00:10.00]Line 1\n[00:20.00]Line 2\n[00:30.00]Line 3\n[00:40.00]Line 4';
+    const eightD = buildTrackLyrics(
+      { syncedLrc: sampleLrc, lrcDurationSeconds: 180, source: 'LRCLIB Synced' },
+      230,
+      'Blinding Lights (8D Audio Reverb)'
+    );
+    expect(eightD?.lines[0]?.timeSeconds).toBeCloseTo(10.0, 2);
+    expect(eightD?.lines[3]?.timeSeconds).toBeCloseTo(40.0, 2);
+
+    const slowed = buildTrackLyrics(
+      { syncedLrc: sampleLrc, lrcDurationSeconds: 180, source: 'LRCLIB Synced' },
+      225,
+      'Blinding Lights (Super Slowed + Reverb)'
+    );
+    expect(slowed?.lines[0]?.timeSeconds).toBeCloseTo(12.5, 2);
+    expect(slowed?.lines[3]?.timeSeconds).toBeCloseTo(50.0, 2);
+
+    // M1: null / empty startTimeMilliseconds must NOT coerce to [00:00.00], and duplicate timedLyricsData stops after first array
+    const nullTimedBrowse = {
+      contents: {
+        timedLyricsRenderer: {
+          timedLyricsData: [
+            { lyricLine: 'Null start line one', cueRange: { startTimeMilliseconds: null } },
+            { lyricLine: 'Empty start line two', cueRange: { startTimeMilliseconds: '' } },
+            { lyricLine: 'Whitespace start line three', cueRange: { startTimeMilliseconds: '   ' } },
+            { lyricLine: 'Missing cue line four' },
+          ],
+        },
+      },
+    };
+    const nullPayload = extractYTMusicLyricsPayloadFromBrowse(nullTimedBrowse);
+    expect(nullPayload?.syncedLrc).toBeUndefined();
+    expect(nullPayload?.plainLyrics).toContain('Null start line one');
+
+    const dupTimedBrowse = {
+      first: {
+        timedLyricsData: [
+          { lyricLine: 'Alpha line', cueRange: { startTimeMilliseconds: '5000' } },
+          { lyricLine: 'Beta line', cueRange: { startTimeMilliseconds: '9000' } },
+          { lyricLine: 'Gamma line', cueRange: { startTimeMilliseconds: '13000' } },
+          { lyricLine: 'Delta line', cueRange: { startTimeMilliseconds: '17000' } },
+        ],
+      },
+      second: {
+        timedLyricsData: [
+          { lyricLine: 'Alpha line', cueRange: { startTimeMilliseconds: '5000' } },
+          { lyricLine: 'Beta line', cueRange: { startTimeMilliseconds: '9000' } },
+          { lyricLine: 'Gamma line', cueRange: { startTimeMilliseconds: '13000' } },
+          { lyricLine: 'Delta line', cueRange: { startTimeMilliseconds: '17000' } },
+        ],
+      },
+    };
+    const dupLrc = extractYTMusicLyricsFromBrowse(dupTimedBrowse);
+    expect(dupLrc?.split('\n').length).toBe(4);
+  });
+
+  it('prevents auto-play when paused while resolving a stream (HIGH-2) and prevents stale 0s lyrics from overwriting real-duration lyrics (HIGH-5)', async () => {
+    const prevWindow = (globalThis as any).window;
+    const prevAudio = (globalThis as any).Audio;
+    const prevLocalStorage = (globalThis as any).localStorage;
+
+    const listeners = new Map<string, Set<() => void>>();
+    let srcAttr: string | null = null;
+    const fakeAudio: any = {
+      crossOrigin: '',
+      preload: 'auto',
+      volume: 0.85,
+      playbackRate: 1,
+      currentTime: 0,
+      duration: 0,
+      readyState: 4,
+      paused: true,
+      get src() {
+        return srcAttr ?? '';
+      },
+      set src(v: string) {
+        srcAttr = v;
+      },
+      getAttribute: (name: string) => (name === 'src' ? srcAttr : null),
+      removeAttribute: (name: string) => {
+        if (name === 'src') srcAttr = null;
+      },
+      load() {},
+      pause: vi.fn(function (this: any) {
+        this.paused = true;
+        for (const fn of listeners.get('pause') || []) fn();
+      }),
+      play: vi.fn(async function (this: any) {
+        this.paused = false;
+        for (const fn of listeners.get('play') || []) fn();
+        for (const fn of listeners.get('playing') || []) fn();
+      }),
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+
+    let releaseStream!: (val: any) => void;
+    const resolveStream = vi.fn(
+      () =>
+        new Promise((res) => {
+          releaseStream = res;
+        })
+    );
+
+    let releaseSlowZeroDurLyrics!: (val: any) => void;
+    let lyricsCallCount = 0;
+    const fetchLyricsMock = vi.fn((_title: string, _artist: string, dur: number) => {
+      lyricsCallCount += 1;
+      if (lyricsCallCount === 1 && dur <= 15) {
+        return new Promise((res) => {
+          releaseSlowZeroDurLyrics = res;
+        });
+      }
+      return Promise.resolve({
+        syncedLrc: '[00:05.00]Fresh synced 1\n[00:10.00]Fresh synced 2\n[00:15.00]Fresh synced 3\n[00:20.00]Fresh synced 4',
+        lrcDurationSeconds: 205,
+        source: 'LRCLIB Synced',
+      });
+    });
+
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    (globalThis as any).Audio = function MockAudio() {
+      return fakeAudio;
+    };
+    (globalThis as any).window = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      auroraAPI: {
+        onMediaKey: () => () => {},
+        yt: { resolveStream, getNext: vi.fn(async () => []) },
+        lyrics: {
+          fetch: fetchLyricsMock,
+          sponsorBlock: vi.fn(async () => [{ startSeconds: 1, endSeconds: 8, category: 'music_offtopic' }]),
+        },
+        sync: {
+          onStateChanged: () => () => {},
+          onRemoteSync: () => () => {},
+          broadcast: vi.fn(async () => {}),
+        },
+      },
+    };
+
+    let engine: any = null;
+    try {
+      vi.resetModules();
+      const { AuroraAudioEngine } = await import('../src/core/audioEngine');
+      engine = new AuroraAudioEngine();
+
+      // Track starts with durationSeconds === 0 so initial lyrics fetch runs with 0s
+      const track = makeTrack('raceTrack01', 'Race Song', 'Race Artist', 0);
+      const playPromise = engine.playTrack(track, [track], 'search');
+
+      // Pause while stream is STILL resolving (HIGH-2)
+      expect(engine.getSnapshot().isLoadingStream).toBe(true);
+      engine.smoothPause();
+
+      // Now resolve stream with real duration 205s -> triggers real-duration lyrics refetch (HIGH-5)
+      releaseStream({
+        streamUrl: 'http://127.0.0.1:43210/proxy/sec/stream/raceTrack01',
+        durationSeconds: 205,
+        bitrate: 134000,
+        badge: 'OPUS 134K',
+        isOffline: false,
+      });
+      await playPromise;
+      await new Promise((r) => setTimeout(r, 20));
+
+      // HIGH-2 verified: audio.play() was NOT called because user paused during loading!
+      expect(fakeAudio.play).not.toHaveBeenCalled();
+      expect(engine.getSnapshot().isPlaying).toBe(false);
+
+      // HIGH-5 verified: fast real-duration synced lyrics arrived...
+      expect(engine.getSnapshot().lyrics?.isSynced).toBe(true);
+      expect(engine.getSnapshot().lyrics?.lines[0]?.text).toBe('Fresh synced 1');
+
+      // ...now slow stale 0s-duration plain lyrics finally resolves -> MUST be ignored!
+      releaseSlowZeroDurLyrics({
+        plainLyrics: 'Stale plain 1\nStale plain 2\nStale plain 3\nStale plain 4',
+        source: 'Stale Plain',
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(engine.getSnapshot().lyrics?.isSynced).toBe(true);
+      expect(engine.getSnapshot().lyrics?.lines[0]?.text).toBe('Fresh synced 1');
     } finally {
       engine?.dispose();
       (globalThis as any).window = prevWindow;

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
-  version: '1.5.0',
+  version: '1.6.0',
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
@@ -52,8 +52,8 @@ const api = {
     getPlaylists: () => ipcRenderer.invoke('yt:playlists'),
     getAlbums: () => ipcRenderer.invoke('yt:albums'),
     setLike: (videoId: string, like: boolean) => ipcRenderer.invoke('yt:setLike', videoId, like),
-    resolveStream: (videoId: string, quality: string, forceRefresh?: boolean) =>
-      ipcRenderer.invoke('yt:resolveStream', videoId, quality, Boolean(forceRefresh)),
+    resolveStream: (videoId: string, quality: string, forceRefresh?: boolean, isPreload?: boolean) =>
+      ipcRenderer.invoke('yt:resolveStream', videoId, quality, Boolean(forceRefresh), Boolean(isPreload)),
     clearCache: () => ipcRenderer.invoke('yt:clearCache'),
   },
   lyrics: {

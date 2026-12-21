@@ -53,6 +53,7 @@ interface FullscreenCinemaViewProps {
   track: Track | null;
   lyrics: TrackLyrics | null;
   isLoadingLyrics: boolean;
+  lyricsTimingOffsetSeconds: number;
   translateLang: LyricsTranslateLang;
   translatedLines: string[] | null;
   isTranslatingLyrics: boolean;
@@ -71,9 +72,12 @@ interface FullscreenCinemaViewProps {
   repeatMode: RepeatMode;
   queue: Track[];
   currentIndex: number;
-  smartInjectedIDs: Set<string>;
   onJumpToQueue: (idx: number) => void;
   onRemoveFromQueue: (idx: number) => void;
+  onReorderQueue: (fromIdx: number, toIdx: number) => void;
+  onClearUpNext: () => void;
+  onNudgeLyricsOffset: (deltaSec: number) => void;
+  onResetLyricsOffset: () => void;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -103,6 +107,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   track,
   lyrics,
   isLoadingLyrics,
+  lyricsTimingOffsetSeconds,
   translateLang,
   translatedLines,
   isTranslatingLyrics,
@@ -121,9 +126,12 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
   repeatMode,
   queue,
   currentIndex,
-  smartInjectedIDs,
   onJumpToQueue,
   onRemoveFromQueue,
+  onReorderQueue,
+  onClearUpNext,
+  onNudgeLyricsOffset,
+  onResetLyricsOffset,
   onClose,
   onTogglePlay,
   onPrev,
@@ -153,6 +161,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
 
   const scrubberRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const scrubRafRef = useRef<number | null>(null);
+  const pendingScrubSecRef = useRef<number | null>(null);
   const currentTimeRef = useRef(currentTime);
   const onSeekToRef = useRef(onSeekTo);
   currentTimeRef.current = currentTime;
@@ -192,9 +202,13 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
 
   useEffect(() => {
     return () => {
+      if (scrubRafRef.current !== null) {
+        window.cancelAnimationFrame(scrubRafRef.current);
+        scrubRafRef.current = null;
+      }
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
-        onSeekToRef.current(currentTimeRef.current);
+        onSeekToRef.current(pendingScrubSecRef.current ?? currentTimeRef.current);
       }
     };
   }, []);
@@ -230,6 +244,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
     setIsDraggingBar(true);
     const info = computeSeekFromClientX(e.clientX);
     setHoverSeek(info);
+    pendingScrubSecRef.current = info.sec;
     onBeginSeek(info.sec);
   };
 
@@ -237,7 +252,15 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
     const info = computeSeekFromClientX(e.clientX);
     setHoverSeek(info);
     if (isDraggingRef.current) {
-      onBeginSeek(info.sec);
+      pendingScrubSecRef.current = info.sec;
+      if (scrubRafRef.current === null) {
+        scrubRafRef.current = window.requestAnimationFrame(() => {
+          scrubRafRef.current = null;
+          if (isDraggingRef.current && pendingScrubSecRef.current !== null) {
+            onBeginSeek(pendingScrubSecRef.current);
+          }
+        });
+      }
     }
   };
 
@@ -245,10 +268,15 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (scrubRafRef.current !== null) {
+      window.cancelAnimationFrame(scrubRafRef.current);
+      scrubRafRef.current = null;
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     const info = computeSeekFromClientX(e.clientX);
+    pendingScrubSecRef.current = null;
     onSeekTo(info.sec);
   };
 
@@ -256,10 +284,16 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     setIsDraggingBar(false);
+    if (scrubRafRef.current !== null) {
+      window.cancelAnimationFrame(scrubRafRef.current);
+      scrubRafRef.current = null;
+    }
     if (e && e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    onSeekTo(currentTime);
+    const target = pendingScrubSecRef.current ?? currentTime;
+    pendingScrubSecRef.current = null;
+    onSeekTo(target);
   };
 
   const scrubberActive = isDraggingBar || isHoveringBar;
@@ -613,48 +647,44 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
       >
         <AmbientMeshBackdrop artworkUrl={art} isPlaying={isPlaying} />
 
-        {/* Top Bar */}
+        {/* Top Bar — Clean & purposeful (no vanity brand pill) */}
         <div className="relative z-20 flex items-center justify-between px-8 pt-6 pb-3 max-w-[1220px] w-full mx-auto">
           <TactileBounceButton
             onClick={onClose}
-            className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl border border-white/[0.12] flex items-center justify-center text-white transition-colors"
+            className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl flex items-center justify-center text-white transition-colors"
             aria-label="Tutup pemutar"
           >
             <ChevronDown className="w-5 h-5" />
           </TactileBounceButton>
 
-          <TactileGlassButton
-            pressedScale={0.95}
-            hoverLift={-1}
-            onClick={() => {
-              onClose();
-              onOpenAudioFX();
-            }}
-            className="px-4 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl border border-white/[0.12] flex items-center gap-2.5 transition-colors"
-            title="Atur Suara & Efek Audio"
-          >
-            <LiveAudioVisualizerBars
-              isPlaying={isPlaying}
-              barCount={4}
-              barWidth={2}
-              maxHeight={11}
-              tint="#4CC9F0"
-            />
-            <span className="font-display text-[12px] font-bold tracking-[-0.01em] text-white/92">
-              Aurora Music
-            </span>
-            {activeEffectLabel && (
-              <>
-                <span className="text-white/30">•</span>
-                <span className="text-[11px] font-semibold text-[#4BE3AC]">
-                  {activeEffectLabel}
-                </span>
-              </>
-            )}
-          </TactileGlassButton>
+          {activeEffectLabel ? (
+            <TactileGlassButton
+              pressedScale={0.95}
+              hoverLift={-1}
+              onClick={() => {
+                onClose();
+                onOpenAudioFX();
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-white/[0.09] hover:bg-white/[0.15] backdrop-blur-2xl flex items-center gap-2 transition-colors"
+              title="Atur Suara & Efek Audio"
+            >
+              <LiveAudioVisualizerBars
+                isPlaying={isPlaying}
+                barCount={4}
+                barWidth={2}
+                maxHeight={11}
+                tint="#4be3ac"
+              />
+              <span className="text-[12px] font-semibold text-[#4be3ac]">
+                {activeEffectLabel}
+              </span>
+            </TactileGlassButton>
+          ) : (
+            <div />
+          )}
 
           {/* Split vs Focus Desktop Layout Switcher */}
-          <div className="flex items-center gap-1 p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.12]">
+          <div className="flex items-center gap-1 p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl">
             <button
               type="button"
               onClick={() => setDesktopLayout('split')}
@@ -741,10 +771,10 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
               {controlsCluster}
             </div>
 
-            {/* RIGHT COLUMN: Live Apple Music Pane (`Lirik | Antrean | Chord`) — NEVER EMPTY! */}
-            <div className="hidden lg:flex flex-col h-full max-h-[680px] min-h-0 rounded-[24px] bg-white/[0.045] backdrop-blur-2xl border border-white/[0.09] px-7 py-5 overflow-hidden">
-              <div className="flex items-center justify-between pb-4 border-b border-white/[0.08] mb-3 shrink-0">
-                <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08] border border-white/[0.10]">
+            {/* RIGHT COLUMN: Live Pane (`Lirik | Antrean | Chord`) — Single clean header */}
+            <div className="hidden lg:flex flex-col h-full max-h-[680px] min-h-0 rounded-[24px] bg-white/[0.045] backdrop-blur-2xl px-7 py-5 overflow-hidden">
+              <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.08] mb-3 shrink-0">
+                <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08]">
                   {(
                     [
                       { id: 'lyrics', label: 'Lirik' },
@@ -761,8 +791,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                           setUserPinnedRightTab(true);
                           setRightPaneTab(tab.id);
                         }}
-                        className={`relative px-4 py-1 rounded-full text-[12px] font-semibold transition-colors ${
-                          active ? 'text-black' : 'text-white/70 hover:text-white'
+                        className={`relative px-4 py-1 rounded-full text-[12.5px] font-semibold transition-colors ${
+                          active ? 'text-black' : 'text-white/[0.72] hover:text-white'
                         }`}
                       >
                         {active && (
@@ -777,13 +807,11 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                     );
                   })}
                 </div>
-                <span className="text-[11.5px] text-white/50">
-                  {lyrics?.isSynced
-                    ? 'Lirik Sinkron'
-                    : lyrics
-                      ? lyrics.source || 'Lirik YT Music'
-                      : 'Antrean Aktif'}
-                </span>
+                {rightPaneTab === 'lyrics' && lyrics && (
+                  <span className="text-[12px] text-white/[0.58]">
+                    {lyrics.source || (lyrics.isSynced ? 'Lirik Sinkron' : 'Lirik YT Music')}
+                  </span>
+                )}
               </div>
 
               <div className="flex-1 min-h-0 flex">
@@ -793,6 +821,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                   art={art}
                   lyrics={lyrics}
                   isLoadingLyrics={isLoadingLyrics}
+                  lyricsTimingOffsetSeconds={lyricsTimingOffsetSeconds}
+                  playbackRate={playbackRate}
                   translateLang={translateLang}
                   translatedLines={translatedLines}
                   isTranslatingLyrics={isTranslatingLyrics}
@@ -802,16 +832,17 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                   safeDur={safeDur}
                   queue={queue}
                   currentIndex={currentIndex}
-                  smartInjectedIDs={smartInjectedIDs}
                   onPrev={onPrev}
                   onNext={onNext}
                   onToggleLike={onToggleLike}
                   onSeekAndPlay={onSeekAndPlay}
                   onTranslateChange={onTranslateChange}
+                  onNudgeLyricsOffset={onNudgeLyricsOffset}
+                  onResetLyricsOffset={onResetLyricsOffset}
                   onJumpToQueue={onJumpToQueue}
                   onRemoveFromQueue={onRemoveFromQueue}
-                  onClose={onClose}
-                  onOpenPoster={onOpenPoster}
+                  onReorderQueue={onReorderQueue}
+                  onClearUpNext={onClearUpNext}
                 />
               </div>
             </div>
@@ -819,7 +850,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
         ) : (
           <div className="relative z-10 flex-1 min-h-0 flex flex-col">
             <div className="flex justify-center pb-3">
-              <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl border border-white/[0.12]">
+              <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl">
                 {(
                   [
                     { id: 'cover', label: 'Sampul' },
@@ -835,7 +866,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                       type="button"
                       onClick={() => setFocusMode(tab.id)}
                       className={`relative px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-colors ${
-                        active ? 'text-black' : 'text-white/75 hover:text-white'
+                        active ? 'text-black' : 'text-white/[0.75] hover:text-white'
                       }`}
                     >
                       {active && (
@@ -859,6 +890,8 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                 art={art}
                 lyrics={lyrics}
                 isLoadingLyrics={isLoadingLyrics}
+                lyricsTimingOffsetSeconds={lyricsTimingOffsetSeconds}
+                playbackRate={playbackRate}
                 translateLang={translateLang}
                 translatedLines={translatedLines}
                 isTranslatingLyrics={isTranslatingLyrics}
@@ -868,16 +901,17 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                 safeDur={safeDur}
                 queue={queue}
                 currentIndex={currentIndex}
-                smartInjectedIDs={smartInjectedIDs}
                 onPrev={onPrev}
                 onNext={onNext}
                 onToggleLike={onToggleLike}
                 onSeekAndPlay={onSeekAndPlay}
                 onTranslateChange={onTranslateChange}
+                onNudgeLyricsOffset={onNudgeLyricsOffset}
+                onResetLyricsOffset={onResetLyricsOffset}
                 onJumpToQueue={onJumpToQueue}
                 onRemoveFromQueue={onRemoveFromQueue}
-                onClose={onClose}
-                onOpenPoster={onOpenPoster}
+                onReorderQueue={onReorderQueue}
+                onClearUpNext={onClearUpNext}
               />
             </div>
 

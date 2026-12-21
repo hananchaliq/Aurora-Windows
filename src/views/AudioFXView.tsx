@@ -85,29 +85,19 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
         pressedScale={0.95}
         hoverLift={0}
         onClick={onBack}
-        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[13px] font-semibold text-white"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>Kamu</span>
       </TactileGlassButton>
 
-      <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-white">Efek Audio &amp; Equalizer</h1>
-        <p className="text-[13px] text-white/55 mt-0.5">
-          Template efek ruang 8D, Slowed + Reverb, Nightcore, hingga EQ parametrik 5-band real-time
-        </p>
-      </div>
+      <h1 className="text-[28px] font-bold tracking-tight text-white">Efek Audio &amp; Equalizer</h1>
 
-      {/* 12 Auralys-Style Audio Effect Templates with TactileGlassButton spring feel */}
-      <section className="p-5 rounded-[18px] ios-card space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[15px] font-bold text-white">
-            <Sparkles className="w-4 h-4 text-[#6bdcff]" />
-            <span>Template Efek Audio</span>
-          </div>
-          <span className="text-[11.5px] text-white/45 font-mono-num">
-            {AUDIO_EFFECT_TEMPLATES.length} preset DSP
-          </span>
+      {/* Audio Effect Templates */}
+      <section className="p-5 rounded-[18px] bg-[#121319] space-y-3.5">
+        <div className="flex items-center gap-2 text-[15px] font-bold text-white">
+          <Sparkles className="w-4 h-4 text-[#4cc9f0]" />
+          <span>Template Efek Audio</span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
@@ -119,16 +109,16 @@ export const AudioFXView: React.FC<AudioFXViewProps> = ({
                 pressedScale={0.95}
                 hoverLift={-1.5}
                 onClick={() => onSelectEffectTemplate(tpl.id)}
-                className={`px-3 py-2.5 rounded-[14px] text-left border transition-colors ${
+                className={`px-3 py-2.5 rounded-[14px] text-left transition-colors ${
                   active
-                    ? 'bg-white text-black border-white shadow-[0_6px_22px_rgba(255,255,255,0.2)]'
-                    : 'bg-[#212229] text-white/85 border-white/[0.06] hover:bg-white/[0.12] hover:text-white'
+                    ? 'bg-white text-black shadow-[0_6px_22px_rgba(255,255,255,0.14)]'
+                    : 'bg-[#1a1c24] text-white/[0.90] hover:bg-[#232631] hover:text-white'
                 }`}
               >
-                <div className="text-[13px] font-bold leading-tight">{tpl.label}</div>
+                <div className="text-[13.5px] font-bold leading-tight">{tpl.label}</div>
                 <div
-                  className={`text-[11px] mt-0.5 truncate ${
-                    active ? 'text-black/65' : 'text-white/45'
+                  className={`text-[12px] mt-0.5 truncate ${
+                    active ? 'text-black/65' : 'text-white/[0.60]'
                   }`}
                 >
                   {tpl.subtitle}

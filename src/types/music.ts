@@ -9,6 +9,8 @@ export type AppView =
   | 'audiofx'
   | 'settings';
 
+export type LibrarySegment = 'semua' | 'playlist' | 'lagu' | 'album' | 'artis' | 'diunduh';
+
 export type RightPanelTab = 'lyrics' | 'chords' | 'queue' | 'sync';
 
 export type ShuffleMode = 'off' | 'standard' | 'smart';
@@ -159,10 +161,16 @@ export interface SearchResults {
   collections: MusicCollectionItem[];
 }
 
+export interface LyricWord {
+  timeSeconds: number;
+  text: string;
+}
+
 export interface LyricLine {
   id: number;
   timeSeconds: number | null;
   text: string;
+  words?: LyricWord[];
 }
 
 export interface TrackLyrics {
@@ -424,6 +432,7 @@ export interface ResolvedStreamInfo {
   bitrate: number;
   badge: string;
   isOffline: boolean;
+  expiresAt?: number;
 }
 
 export interface SpotifyPreviewResult {

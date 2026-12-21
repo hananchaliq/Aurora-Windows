@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
 import {
-  Sparkles,
+  ChevronUp,
+  ChevronDown,
   Trash2,
   Copy,
   Check,
@@ -42,18 +43,23 @@ interface RightNowPlayingPanelProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   currentTime: number;
+  playbackRate: number;
   lyrics: TrackLyrics | null;
   isLoadingLyrics: boolean;
+  lyricsTimingOffsetSeconds: number;
   translateLang: LyricsTranslateLang;
   translatedLines: string[] | null;
   isTranslatingLyrics: boolean;
   onTranslateChange: (lang: LyricsTranslateLang) => void;
+  onNudgeLyricsOffset: (deltaSec: number) => void;
+  onResetLyricsOffset: () => void;
   onSeekTo: (seconds: number) => void;
   queue: Track[];
   currentIndex: number;
-  smartInjectedIDs: Set<string>;
   onJumpToQueue: (idx: number) => void;
   onRemoveFromQueue: (idx: number) => void;
+  onReorderQueue: (fromIdx: number, toIdx: number) => void;
+  onClearUpNext: () => void;
   listenRoom: ListenRoomState;
   onHostInternetRoom: () => void;
   onJoinInternetRoom: (roomCodeOrUrl: string) => void;
@@ -127,18 +133,23 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   currentTrack,
   isPlaying,
   currentTime,
+  playbackRate,
   lyrics,
   isLoadingLyrics,
+  lyricsTimingOffsetSeconds,
   translateLang,
   translatedLines,
   isTranslatingLyrics,
   onTranslateChange,
+  onNudgeLyricsOffset,
+  onResetLyricsOffset,
   onSeekTo,
   queue,
   currentIndex,
-  smartInjectedIDs,
   onJumpToQueue,
   onRemoveFromQueue,
+  onReorderQueue,
+  onClearUpNext,
   listenRoom,
   onHostInternetRoom,
   onJoinInternetRoom,
@@ -178,17 +189,28 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
     }
   }, [listenRoom.isActive, listenRoom.isHost, listenRoom.mode, listenRoom.roomCode, listenRoom.shareUrl]);
   const [userScrollPaused, setUserScrollPaused] = useState(false);
+  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
+  const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const scrollResumeTimerRef = useRef<number | null>(null);
   const cancelScrollRef = useRef<(() => void) | null>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
+  const programmaticScrollUntilRef = useRef<number>(0);
+  const snappedKeyRef = useRef<string>('');
 
   useEffect(() => {
     setTranspose(0);
     setCapo(0);
     setUserScrollPaused(false);
+    snappedKeyRef.current = '';
   }, [currentTrack?.id]);
+
+  useEffect(() => {
+    if (activeTab !== 'lyrics') {
+      snappedKeyRef.current = '';
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     return () => {
@@ -200,38 +222,62 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
 
   const activeLyricIdx = useMemo(() => {
     if (!lyrics || !lyrics.isSynced) return -1;
-    return findActiveLyricIndex(lyrics.lines, currentTime);
-  }, [lyrics, currentTime]);
+    return findActiveLyricIndex(lyrics.lines, currentTime, playbackRate, lyricsTimingOffsetSeconds);
+  }, [lyrics, currentTime, playbackRate, lyricsTimingOffsetSeconds]);
 
-  const scrollToActiveLyric = (instant = false) => {
-    const container = lyricsContainerRef.current;
-    const el = activeLyricRef.current;
-    if (!container || !el) return;
-    cancelScrollRef.current?.();
-    const targetTop = Math.max(0, el.offsetTop - container.clientHeight * 0.36);
-    if (instant || prefersReduced) {
-      container.scrollTop = targetTop;
-      cancelScrollRef.current = null;
-    } else {
-      cancelScrollRef.current = smoothScrollContainerTo(container, targetTop, 540);
-    }
-  };
+  const scrollToActiveLyric = useCallback(
+    (instant = false) => {
+      const container = lyricsContainerRef.current;
+      const el = activeLyricRef.current;
+      if (!container || !el) return;
+      cancelScrollRef.current?.();
+      const targetTop = Math.max(0, el.offsetTop + el.clientHeight / 2 - container.clientHeight * 0.36);
+      if (instant || prefersReduced) {
+        programmaticScrollUntilRef.current = Date.now() + 120;
+        container.scrollTop = targetTop;
+        cancelScrollRef.current = null;
+      } else {
+        programmaticScrollUntilRef.current = Date.now() + 620;
+        cancelScrollRef.current = smoothScrollContainerTo(container, targetTop, 520);
+      }
+    },
+    [prefersReduced]
+  );
 
   useEffect(() => {
     if (activeTab !== 'lyrics' || activeLyricIdx < 0 || userScrollPaused) return;
-    const raf = window.requestAnimationFrame(() => scrollToActiveLyric(false));
+    const snapKey = `${currentTrack?.id ?? ''}_${lyrics?.lines.length ?? 0}`;
+    const shouldInstantSnap = snappedKeyRef.current !== snapKey;
+    snappedKeyRef.current = snapKey;
+    const raf = window.requestAnimationFrame(() => scrollToActiveLyric(shouldInstantSnap));
     return () => {
       window.cancelAnimationFrame(raf);
       cancelScrollRef.current?.();
     };
-  }, [activeLyricIdx, activeTab, currentTrack?.id, userScrollPaused, prefersReduced]);
+  }, [activeLyricIdx, activeTab, currentTrack?.id, lyrics?.lines.length, userScrollPaused, scrollToActiveLyric]);
 
-  const handleUserManualScroll = () => {
+  const handleUserManualScroll = useCallback(() => {
     cancelScrollRef.current?.();
     setUserScrollPaused(true);
     if (scrollResumeTimerRef.current !== null) window.clearTimeout(scrollResumeTimerRef.current);
     scrollResumeTimerRef.current = window.setTimeout(() => setUserScrollPaused(false), 3500);
-  };
+  }, []);
+
+  const handleLyricsScrollEvent = useCallback(() => {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+    handleUserManualScroll();
+  }, [handleUserManualScroll]);
+
+  const currentQueueTrack = currentIndex >= 0 ? queue[currentIndex] : null;
+  const upcomingEntries = useMemo(
+    () => queue.map((item, idx) => ({ item, idx })).filter(({ idx }) => idx > currentIndex),
+    [queue, currentIndex]
+  );
+
+  const formattedOffset =
+    lyricsTimingOffsetSeconds === 0
+      ? '0.0s'
+      : `${lyricsTimingOffsetSeconds > 0 ? '+' : ''}${lyricsTimingOffsetSeconds.toFixed(1)}s`;
 
   const chordSheet = useMemo(() => {
     if (!currentTrack) return null;
@@ -269,12 +315,12 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 32 }}
       transition={AURORA_SPRINGS.glass}
-      className="w-[336px] shrink-0 h-full border-l border-white/[0.07] bg-[#09090d] flex flex-col overflow-hidden will-change-transform"
+      className="w-[340px] shrink-0 h-full border-l border-white/[0.07] bg-[#0b0c10] flex flex-col overflow-hidden will-change-transform"
     >
-      <div className="w-[336px] h-full flex flex-col overflow-hidden">
-        {/* Clean iOS segmented switcher with Framer Motion layoutId gliding white pill */}
-        <div className="px-3.5 py-3 border-b border-white/[0.06] flex items-center gap-2">
-          <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#18191e]">
+      <div className="w-[340px] h-full flex flex-col overflow-hidden">
+        {/* Clean segmented switcher */}
+        <div className="px-3.5 py-3 border-b border-white/[0.07] flex items-center gap-2">
+          <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#121319]">
             {tabs.map((t) => {
               const active = activeTab === t.id;
               return (
@@ -282,8 +328,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => onSelectTab(t.id)}
-                  className={`relative py-1 rounded-full text-[11.5px] font-semibold transition-colors ${
-                    active ? 'text-black' : 'text-white/65 hover:text-white'
+                  className={`relative py-1 rounded-full text-[12px] font-semibold transition-colors ${
+                    active ? 'text-black' : 'text-white/[0.66] hover:text-white'
                   }`}
                 >
                   {active && (
@@ -308,7 +354,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
         </div>
 
         <AnimatePresence mode="wait">
-          {/* LIRIK — Pure unboxed Aurora-iOS floating karaoke with depth blur */}
+          {/* LIRIK — Pure floating karaoke with calibration pill */}
           {activeTab === 'lyrics' && (
             <motion.div
               key="panel-lyrics"
@@ -318,14 +364,47 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               transition={AURORA_SPRINGS.glass}
               className="flex-1 flex flex-col overflow-hidden"
             >
-              <div className="px-4 py-2.5 flex items-center justify-between border-b border-white/[0.06]">
-                <span className="text-[11.5px] text-white/60 inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3 h-3 text-[#6bdcff]" />
-                  <span>
-                    {lyrics && !lyrics.isSynced ? lyrics.source || 'Lirik YT Music' : 'Terjemahan'}
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07]">
+                {lyrics?.isSynced ? (
+                  <div
+                    className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#121319]"
+                    title="Kalibrasi sinkronisasi lirik"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onNudgeLyricsOffset(-0.2)}
+                      className="px-1.5 py-0.5 rounded-full text-[11.5px] font-mono-num font-semibold text-white/[0.70] hover:text-white hover:bg-white/[0.08]"
+                      aria-label="Mundurkan lirik 0.2 detik"
+                    >
+                      −0.2
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onResetLyricsOffset}
+                      className={`px-1.5 py-0.5 rounded-full text-[11.5px] font-mono-num font-semibold ${
+                        lyricsTimingOffsetSeconds !== 0
+                          ? 'text-[#4cc9f0] bg-white/[0.08]'
+                          : 'text-white/[0.66] hover:text-white'
+                      }`}
+                      title="Reset offset lirik ke 0.0s"
+                    >
+                      {formattedOffset}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNudgeLyricsOffset(0.2)}
+                      className="px-1.5 py-0.5 rounded-full text-[11.5px] font-mono-num font-semibold text-white/[0.70] hover:text-white hover:bg-white/[0.08]"
+                      aria-label="Majukan lirik 0.2 detik"
+                    >
+                      +0.2
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[12px] text-white/[0.62] truncate">
+                    {lyrics ? lyrics.source || 'Lirik YT Music' : 'Terjemahan'}
                   </span>
-                </span>
-                <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#18191e]">
+                )}
+                <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#121319] shrink-0">
                   {(['off', 'id', 'en'] as LyricsTranslateLang[]).map((lang) => {
                     const active = translateLang === lang;
                     return (
@@ -333,8 +412,8 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                         key={lang}
                         type="button"
                         onClick={() => onTranslateChange(lang)}
-                        className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
-                          active ? 'text-black' : 'text-white/60 hover:text-white'
+                        className={`relative px-2 py-0.5 rounded-full text-[11.5px] font-semibold transition-colors ${
+                          active ? 'text-black' : 'text-white/[0.66] hover:text-white'
                         }`}
                       >
                         {active && (
@@ -356,9 +435,16 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               <div className="relative flex-1 min-h-0 flex flex-col">
                 <div
                   ref={lyricsContainerRef}
+                  tabIndex={0}
                   onWheel={handleUserManualScroll}
                   onTouchStart={handleUserManualScroll}
-                  className="aurora-no-scrollbar relative flex-1 overflow-y-auto px-4 py-10 space-y-3.5"
+                  onScroll={handleLyricsScrollEvent}
+                  onKeyDown={(e) => {
+                    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) {
+                      handleUserManualScroll();
+                    }
+                  }}
+                  className="aurora-no-scrollbar relative flex-1 overflow-y-auto px-4 py-10 space-y-3.5 outline-none"
                   style={{
                     maskImage:
                       'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
@@ -367,9 +453,9 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                   }}
                 >
                   {isLoadingLyrics ? (
-                    <div className="text-[13px] text-white/50 py-10 text-center">Mencari lirik lagu...</div>
+                    <div className="text-[13px] text-white/[0.62] py-10 text-center">Mencari lirik lagu...</div>
                   ) : !lyrics || lyrics.lines.length === 0 ? (
-                    <div className="text-[13px] text-white/45 py-10 text-center leading-relaxed px-3">
+                    <div className="text-[13px] text-white/[0.62] py-10 text-center leading-relaxed px-3">
                       Lirik belum tersedia untuk lagu ini.
                     </div>
                   ) : !lyrics.isSynced ? (
@@ -389,7 +475,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                               size="md"
                             />
                             {translateLang !== 'off' && (
-                              <p className="mt-1 text-[12px] text-[#4CC9F0]">
+                              <p className="mt-1 text-[12.5px] text-[#4cc9f0]">
                                 {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
                               </p>
                             )}
@@ -401,7 +487,6 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                     lyrics.lines.map((line, idx) => {
                       const isActive = idx === activeLyricIdx;
                       const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
-                      const isDistant = activeLyricIdx >= 0 && Math.abs(idx - activeLyricIdx) >= 3;
                       const translated = translatedLines?.[idx];
                       const startTime = line.timeSeconds ?? 0;
                       const nextTime = lyrics.lines[idx + 1]?.timeSeconds ?? startTime + 4.2;
@@ -412,32 +497,34 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                           type="button"
                           onClick={() => {
                             setUserScrollPaused(false);
-                            onSeekTo(startTime);
+                            onSeekTo(Math.max(0, startTime - lyricsTimingOffsetSeconds));
+                            window.requestAnimationFrame(() => scrollToActiveLyric(false));
                           }}
                           animate={{
-                            scale: isActive ? 1.0 : 0.96,
-                            opacity: isActive ? 1 : isPast ? 0.34 : isDistant ? 0.45 : 0.62,
+                            scale: isActive ? 1.0 : 0.94,
+                            opacity: isActive ? 1 : isPast ? 0.36 : 0.56,
                           }}
-                          whileHover={{ opacity: 1, scale: isActive ? 1.0 : 0.985 }}
-                          whileTap={{ scale: 0.965 }}
+                          whileHover={{ opacity: 1, scale: isActive ? 1.0 : 0.97 }}
+                          whileTap={{ scale: 0.955 }}
                           transition={AURORA_SPRINGS.lyric}
                           style={{ transformOrigin: 'left center' }}
-                          className={`group block w-full text-left px-1 py-1 rounded-[10px] transition-[filter] duration-300 ${
-                            !isActive && isDistant ? 'blur-[0.55px] hover:blur-0' : ''
-                          }`}
+                          className="group block w-full text-left px-1 py-1 rounded-[10px] will-change-transform"
                         >
                           <KaraokeLineText
                             text={line.text}
+                            words={line.words}
                             lineStart={startTime}
                             lineEnd={nextTime}
                             currentTime={currentTime}
+                            playbackRate={playbackRate}
+                            timingOffsetSeconds={lyricsTimingOffsetSeconds}
                             isActive={isActive}
                             isPast={isPast}
                             isSynced
                             size="md"
                           />
                           {translateLang !== 'off' && (
-                            <p className="mt-1 text-[12px] text-[#4CC9F0]">
+                            <p className="mt-1 text-[12.5px] text-[#4cc9f0]">
                               {isTranslatingLyrics ? 'Menerjemahkan...' : translated || ''}
                             </p>
                           )}
@@ -448,7 +535,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                 </div>
 
                 <AnimatePresence>
-                  {userScrollPaused && lyrics && activeLyricIdx >= 0 && (
+                  {userScrollPaused && lyrics?.isSynced && activeLyricIdx >= 0 && (
                     <motion.button
                       type="button"
                       initial={{ opacity: 0, y: 10, scale: 0.92 }}
@@ -459,7 +546,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
                         setUserScrollPaused(false);
                         scrollToActiveLyric(false);
                       }}
-                      className="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-white text-black text-[11.5px] font-bold shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+                      className="absolute bottom-3 right-3 px-3.5 py-1.5 rounded-full bg-white text-black text-[12px] font-bold shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
                     >
                       Ikuti lirik
                     </motion.button>
@@ -608,7 +695,7 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
             </motion.div>
           )}
 
-          {/* ANTREAN */}
+          {/* ANTREAN — Grouped into "Sedang Diputar" & "Berikutnya" with Clear & Reorder */}
           {activeTab === 'queue' && (
             <motion.div
               key="panel-queue"
@@ -616,70 +703,143 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={AURORA_SPRINGS.glass}
-              className="flex-1 overflow-y-auto px-3 py-3 space-y-1"
+              className="flex-1 overflow-y-auto px-3 py-3 space-y-4"
             >
               {queue.length === 0 ? (
-                <div className="text-[13px] text-white/45 py-10 text-center">Antrean masih kosong.</div>
+                <div className="text-[13px] text-white/[0.62] py-10 text-center">Antrean masih kosong.</div>
               ) : (
-                queue.map((t, idx) => {
-                  const isCurrent = idx === currentIndex;
-                  const isSmart = smartInjectedIDs.has(t.id);
-                  return (
-                    <div
-                      key={`${t.id}_${idx}`}
-                      className={`group flex items-center gap-2.5 p-2 rounded-[12px] transition-colors ${
-                        isCurrent ? 'bg-[#18191e]' : 'hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onJumpToQueue(idx)}
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                      >
-                        <div className="relative w-10 h-10 rounded-[8px] overflow-hidden shrink-0 bg-[#18191e]">
-                          <img
-                            src={upgradeArtworkURL(t.thumbnailURL, t.id)}
-                            alt={t.title}
-                            className="w-full h-full object-cover"
-                          />
-                          {isCurrent && (
-                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
-                              <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.2} maxHeight={12} />
-                            </div>
-                          )}
-                        </div>
+                <>
+                  {currentQueueTrack && (
+                    <div className="space-y-1.5">
+                      <div className="px-1.5 text-[12px] font-semibold uppercase tracking-wider text-white/[0.58]">
+                        Sedang Diputar
+                      </div>
+                      <div className="flex items-center gap-2.5 p-2 rounded-[12px] bg-[#1a1c24]">
+                        <img
+                          src={upgradeArtworkURL(currentQueueTrack.thumbnailURL, currentQueueTrack.id)}
+                          alt={currentQueueTrack.title}
+                          className="w-10 h-10 rounded-[8px] object-cover shrink-0 bg-[#121319] aurora-artwork-ring"
+                        />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[13px] font-semibold truncate ${
-                                isCurrent ? 'text-[#6bdcff]' : 'text-white'
-                              }`}
-                            >
-                              {t.title}
-                            </span>
-                            {isSmart && (
-                              <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#47ebad]">
-                                <Sparkles className="w-2.5 h-2.5" />
-                                Smart
-                              </span>
-                            )}
+                          <div className="text-[13.5px] font-bold text-[#4cc9f0] truncate">
+                            {currentQueueTrack.title}
                           </div>
-                          <div className="text-[11.5px] text-white/55 truncate">{t.artist}</div>
+                          <div className="text-[12px] text-white/[0.64] truncate">
+                            {currentQueueTrack.artist}
+                          </div>
                         </div>
-                      </button>
-                      {!isCurrent && (
-                        <TactileBounceButton
-                          onClick={() => onRemoveFromQueue(idx)}
-                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 w-7 h-7 rounded-full hover:bg-white/10 text-white/45 hover:text-[#ff578a] flex items-center justify-center transition-opacity"
-                          title="Hapus dari antrean"
-                          aria-label="Hapus dari antrean"
+                        <LiveAudioVisualizerBars
+                          isPlaying={isPlaying}
+                          barWidth={2.2}
+                          maxHeight={12}
+                          className="mr-1 shrink-0"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-1.5">
+                      <span className="text-[12px] font-semibold uppercase tracking-wider text-white/[0.58]">
+                        Berikutnya ({upcomingEntries.length})
+                      </span>
+                      {upcomingEntries.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={onClearUpNext}
+                          className="text-[12px] font-semibold text-white/[0.64] hover:text-white transition-colors"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </TactileBounceButton>
+                          Bersihkan
+                        </button>
                       )}
                     </div>
-                  );
-                })
+
+                    {upcomingEntries.length === 0 ? (
+                      <div className="text-[12.5px] text-white/[0.54] px-1.5 py-6">
+                        Belum ada lagu berikutnya.
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {upcomingEntries.map(({ item: t, idx }, pos) => (
+                          <div
+                            key={`${t.id}_${idx}`}
+                            draggable
+                            onDragStart={() => setDragQueueIdx(idx)}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (dragOverQueueIdx !== idx) setDragOverQueueIdx(idx);
+                            }}
+                            onDragEnd={() => {
+                              setDragQueueIdx(null);
+                              setDragOverQueueIdx(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragQueueIdx !== null && dragQueueIdx !== idx) {
+                                onReorderQueue(dragQueueIdx, idx);
+                              }
+                              setDragQueueIdx(null);
+                              setDragOverQueueIdx(null);
+                            }}
+                            className={`group flex items-center gap-2 p-2 rounded-[12px] hover:bg-[#1a1c24]/70 transition-colors ${
+                              dragOverQueueIdx === idx && dragQueueIdx !== null && dragQueueIdx !== idx
+                                ? 'ring-1 ring-[#4cc9f0]/60'
+                                : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onJumpToQueue(idx)}
+                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                            >
+                              <img
+                                src={upgradeArtworkURL(t.thumbnailURL, t.id)}
+                                alt={t.title}
+                                className="w-10 h-10 rounded-[8px] object-cover shrink-0 bg-[#121319] aurora-artwork-ring"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[13.5px] font-semibold text-white/[0.94] truncate">
+                                  {t.title}
+                                </div>
+                                <div className="text-[12px] text-white/[0.64] truncate">
+                                  {t.artist}
+                                </div>
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                              <TactileBounceButton
+                                disabled={pos === 0}
+                                onClick={() => onReorderQueue(idx, idx - 1)}
+                                className="w-6 h-6 rounded-full hover:bg-white/10 text-white/[0.58] hover:text-white disabled:opacity-25 flex items-center justify-center"
+                                title="Naikkan"
+                                aria-label="Naikkan di antrean"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </TactileBounceButton>
+                              <TactileBounceButton
+                                disabled={pos === upcomingEntries.length - 1}
+                                onClick={() => onReorderQueue(idx, idx + 1)}
+                                className="w-6 h-6 rounded-full hover:bg-white/10 text-white/[0.58] hover:text-white disabled:opacity-25 flex items-center justify-center"
+                                title="Turunkan"
+                                aria-label="Turunkan di antrean"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </TactileBounceButton>
+                              <TactileBounceButton
+                                onClick={() => onRemoveFromQueue(idx)}
+                                className="w-6 h-6 rounded-full hover:bg-white/10 text-white/[0.58] hover:text-[#fa2d55] flex items-center justify-center"
+                                title="Hapus dari antrean"
+                                aria-label="Hapus dari antrean"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </TactileBounceButton>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </motion.div>
           )}

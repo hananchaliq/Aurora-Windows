@@ -21,7 +21,7 @@ import {
   TactileGlassButton,
 } from '../components/AuroraMotion';
 
-const MOOD_CHIPS = ['Podcasts', 'Feel good', 'Relax', 'Energize', 'Sad', 'Commute', 'Focus', 'Workout'];
+const MOOD_CHIPS = ['Santai', 'Fokus', 'Olahraga', 'Perjalanan', 'Pesta', 'Galau'];
 
 interface HomeViewProps {
   session: YTMusicSessionSummary;
@@ -37,6 +37,7 @@ interface HomeViewProps {
   downloadingIds: Set<string>;
   localPlaylists: LocalPlaylist[];
   selectedCollection: CollectionDetail | null;
+  collectionBackLabel?: string;
   isLoadingCollection: boolean;
   onRefresh: () => void;
   onOpenStats: () => void;
@@ -238,6 +239,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   downloadingIds,
   localPlaylists,
   selectedCollection,
+  collectionBackLabel = 'Beranda',
   isLoadingCollection,
   onRefresh,
   onOpenStats,
@@ -300,26 +302,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
           pressedScale={0.95}
           hoverLift={0}
           onClick={onCloseCollection}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[12.5px] font-semibold text-white"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[13px] font-semibold text-white"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Beranda</span>
+          <span>{collectionBackLabel}</span>
         </TactileGlassButton>
 
         <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
           <img
             src={upgradeArtworkURL(selectedCollection.item.thumbnailURL)}
             alt={selectedCollection.item.title}
-            className="w-44 h-44 rounded-[16px] object-cover bg-[#18191e] shrink-0 shadow-[0_18px_40px_rgba(0,0,0,0.45)]"
+            className="w-44 h-44 rounded-[16px] object-cover bg-[#121319] aurora-artwork-ring shrink-0 shadow-[0_18px_40px_rgba(0,0,0,0.45)]"
           />
           <div className="space-y-2 min-w-0">
-            <div className="text-[12px] font-semibold text-white/60 capitalize">
+            <div className="text-[12.5px] font-semibold text-white/[0.64] capitalize">
               {selectedCollection.item.kind}
             </div>
-            <h1 className="text-[30px] font-bold tracking-tight text-white leading-tight">
+            <h1 className="text-[28px] font-bold tracking-tight text-white leading-tight">
               {selectedCollection.item.title}
             </h1>
-            <p className="text-[13px] text-white/65">
+            <p className="text-[13.5px] text-white/[0.66]">
               {selectedCollection.description || selectedCollection.item.subtitle}
               {selectedCollection.year ? ` • ${selectedCollection.year}` : ''}
             </p>
@@ -371,29 +373,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]">
-      {/* Time-aware greeting with first name (when signed in) + animated Telegram-style SVG emoji */}
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="text-[13px] font-semibold text-white/65">Beranda</div>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="text-[32px] font-bold tracking-tight text-white leading-tight truncate">
-              {greeting.text}
-            </h1>
-            <TelegramGreetingEmoji period={greeting.period} />
-          </div>
+      {/* Clean Greeting + Animated Time-of-Day Emoji (no redundant Beranda eyebrow) */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h1 className="text-[28px] font-bold tracking-tight text-white leading-tight truncate">
+            {greeting.text}
+          </h1>
+          <TelegramGreetingEmoji period={greeting.period} />
         </div>
 
         <TactileBounceButton
           onClick={onRefresh}
-          className="w-9 h-9 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white/75 hover:text-white flex items-center justify-center transition-colors"
+          className="w-9 h-9 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-white/[0.75] hover:text-white flex items-center justify-center transition-colors shrink-0"
           title="Segarkan Beranda"
           aria-label="Segarkan Beranda"
         >
-          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#6bdcff]' : ''}`} />
+          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#4cc9f0]' : ''}`} />
         </TactileBounceButton>
       </div>
 
-      {/* Exact Aurora iOS Compact Speed Dial Grid with TactileGlassButton + Live EQ */}
+      {/* Compact Speed Dial Grid */}
       {speedDialTracks.length > 0 && (
         <section className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
           {speedDialTracks.map((track) => {
@@ -404,18 +403,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 pressedScale={0.96}
                 hoverLift={-1.5}
                 onClick={() => onPlayTrack(track, speedDialTracks, 'home')}
-                className="group flex items-center gap-2.5 p-1.5 pr-3 rounded-[12px] bg-[#18191e] hover:bg-[#1f2027] text-left transition-colors"
-                style={{
-                  border: active
-                    ? '1px solid rgba(107, 220, 255, 0.58)'
-                    : '1px solid rgba(255, 255, 255, 0.08)',
-                }}
+                className={`group flex items-center gap-2.5 p-1.5 pr-3 rounded-[12px] text-left transition-colors ${
+                  active ? 'bg-[#1a1c24] ring-1 ring-[#4cc9f0]/50' : 'bg-[#121319] hover:bg-[#1a1c24]'
+                }`}
               >
-                <div className="relative w-12 h-12 rounded-[8px] overflow-hidden shrink-0 bg-[#101116]">
+                <div className="relative w-12 h-12 rounded-[8px] overflow-hidden shrink-0 bg-[#0b0c10] aurora-artwork-ring">
                   <img
                     src={upgradeArtworkURL(track.thumbnailURL, track.id)}
                     alt={track.title}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.06]"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
                   />
                   {active && (
                     <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
@@ -424,8 +420,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   )}
                 </div>
                 <span
-                  className={`text-[13px] font-semibold line-clamp-2 leading-snug flex-1 ${
-                    active ? 'text-[#6bdcff]' : 'text-white'
+                  className={`text-[13.5px] font-semibold line-clamp-2 leading-snug flex-1 ${
+                    active ? 'text-[#4cc9f0]' : 'text-white/[0.94]'
                   }`}
                 >
                   {track.title}
@@ -436,14 +432,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Exact Aurora iOS Streak Banner Card */}
+      {/* Streak Banner Card */}
       <StreakBannerCard
         streakDays={streakDays}
         listenedToday={listenedToday}
         onClick={onOpenStats}
       />
 
-      {/* Exact Aurora iOS Mood Chips Row */}
+      {/* Indonesian Mood Chips Row */}
       <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
         {MOOD_CHIPS.map((chip) => (
           <TactileGlassButton
@@ -451,14 +447,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             pressedScale={0.94}
             hoverLift={-1}
             onClick={() => onSearchMood(chip)}
-            className="shrink-0 px-4 py-2 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-[13px] font-medium text-white/90 transition-colors"
+            className="shrink-0 px-4 py-2 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[13px] font-medium text-white/[0.90] transition-colors"
           >
             {chip}
           </TactileGlassButton>
         ))}
       </div>
 
-      {/* Exact Aurora iOS "Lanjutkan" Horizontal Unboxed Square Cards with Spring White Play Badge */}
+      {/* "Lanjutkan" Horizontal Unboxed Square Cards — Hover-revealed Play badge */}
       {continueTracks.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-[20px] font-bold tracking-tight text-white">Lanjutkan</h2>
@@ -472,34 +468,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   hoverLift={-3}
                   showSpecularSheen={false}
                   onClick={() => onPlayTrack(track, continueTracks, 'home')}
-                  className="group shrink-0 w-[162px] text-left space-y-2 rounded-[14px]"
+                  className="group shrink-0 w-[164px] text-left space-y-2 rounded-[14px]"
                 >
-                  <div className="relative w-[162px] h-[162px] rounded-[14px] overflow-hidden bg-[#18191e] shadow-[0_10px_28px_rgba(0,0,0,0.4)]">
+                  <div className="relative w-[164px] h-[164px] rounded-[14px] overflow-hidden bg-[#121319] aurora-artwork-ring shadow-[0_10px_28px_rgba(0,0,0,0.4)]">
                     <img
                       src={upgradeArtworkURL(track.thumbnailURL, track.id)}
                       alt={track.title}
                       loading="lazy"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                     />
                     {active && (
-                      <div className="absolute left-2.5 top-2.5 px-2 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/[0.12] flex items-center gap-1.5">
+                      <div className="absolute left-2.5 top-2.5 px-2 py-1 rounded-full bg-black/68 backdrop-blur-md flex items-center gap-1.5">
                         <LiveAudioVisualizerBars isPlaying={isPlaying} barWidth={2.2} maxHeight={11} />
                       </div>
                     )}
-                    {/* Exact Aurora iOS white circular play badge in bottom-right corner */}
-                    <div className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-white text-black shadow-[0_6px_18px_rgba(0,0,0,0.45)] flex items-center justify-center transition-transform duration-200 group-hover:scale-110">
+                    <div className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-white text-black shadow-[0_6px_18px_rgba(0,0,0,0.45)] flex items-center justify-center opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </div>
                   </div>
                   <div className="space-y-0.5">
                     <div
-                      className={`text-[13.5px] font-semibold truncate ${
-                        active ? 'text-[#6bdcff]' : 'text-white'
+                      className={`text-[14px] font-semibold truncate ${
+                        active ? 'text-[#4cc9f0]' : 'text-white/[0.94]'
                       }`}
                     >
                       {track.title}
                     </div>
-                    <div className="text-[12px] text-white/60 truncate">
+                    <div className="text-[12.5px] text-white/[0.64] truncate">
                       {track.artist}
                       {track.durationSeconds > 0 ? ` • ${formatDuration(track.durationSeconds)}` : ''}
                     </div>
@@ -512,15 +507,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {isLoadingCollection && (
-        <div className="text-[12.5px] text-white/60">Memuat playlist...</div>
+        <div className="text-[13px] text-white/[0.64]">Memuat playlist...</div>
       )}
 
-      {/* Live YouTube Music Shelves — 100% UNBOXED artwork cards & clean track rows */}
+      {/* Live YouTube Music Shelves */}
       {shelves.map((shelf) => (
         <section key={shelf.id} className="space-y-3">
           <div>
             {shelf.subtitle && (
-              <div className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+              <div className="text-[12px] font-medium text-white/[0.58]">
                 {shelf.subtitle}
               </div>
             )}
@@ -538,17 +533,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => onOpenCollection(col)}
                   className="group text-left space-y-2 rounded-[14px]"
                 >
-                  <div className="relative aspect-square rounded-[14px] overflow-hidden bg-[#18191e]">
+                  <div className="relative aspect-square rounded-[14px] overflow-hidden bg-[#121319] aurora-artwork-ring">
                     {col.thumbnailURL ? (
                       <img
                         src={upgradeArtworkURL(col.thumbnailURL)}
                         alt={col.title}
                         loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
-                        <Disc3 className="w-9 h-9 text-white/25" />
+                        <Disc3 className="w-9 h-9 text-white/30" />
                       </div>
                     )}
                     <div className="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white text-black opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 shadow-md flex items-center justify-center">
@@ -556,8 +551,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                   </div>
                   <div className="space-y-0.5">
-                    <div className="text-[13.5px] font-semibold text-white truncate">{col.title}</div>
-                    <div className="text-[12px] text-white/55 truncate">{col.subtitle}</div>
+                    <div className="text-[14px] font-semibold text-white/[0.94] truncate">{col.title}</div>
+                    <div className="text-[12.5px] text-white/[0.64] truncate">{col.subtitle}</div>
                   </div>
                 </TactileGlassButton>
               ))}

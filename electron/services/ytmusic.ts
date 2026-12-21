@@ -781,15 +781,27 @@ const YT_NO_LYRICS_PATTERNS = [
   /^no\s+lyrics/i,
 ];
 
+function formatMsToLrcTag(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSecs = Math.floor(clamped / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  const centis = Math.floor((clamped % 1000) / 10);
+  return `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}]`;
+}
+
 /**
  * Pure extractor for YouTube Music InnerTube `browse` (`MPLYt...`) responses.
- * Extracts clean plain lyrics text from `musicDescriptionShelfRenderer` or `timedLyricsData`.
+ * Preserves `cueRange.startTimeMilliseconds` from `timedLyricsData` as genuine `[mm:ss.xx]` LRC lines
+ * when available, or extracts clean plain lyrics text from `musicDescriptionShelfRenderer`.
  */
 export function extractYTMusicLyricsFromBrowse(json: unknown): string | null {
   if (!json || typeof json !== 'object') return null;
 
   let foundPlain: string | null = null;
-  const timedLines: string[] = [];
+  const timedSyncedLines: Array<{ timeMs: number; text: string }> = [];
+  const timedPlainLines: string[] = [];
+  let capturedTimedLyrics = false;
 
   function walk(node: any): void {
     if (!node || typeof node !== 'object') return;
@@ -809,11 +821,27 @@ export function extractYTMusicLyricsFromBrowse(json: unknown): string | null {
         foundPlain = text;
       }
     }
-    if (Array.isArray(node.timedLyricsData)) {
+    if (!capturedTimedLyrics && Array.isArray(node.timedLyricsData)) {
+      let localCount = 0;
       for (const entry of node.timedLyricsData) {
         if (typeof entry?.lyricLine === 'string' && entry.lyricLine.trim()) {
-          timedLines.push(entry.lyricLine.trim());
+          const cleanLine = entry.lyricLine.trim();
+          timedPlainLines.push(cleanLine);
+          localCount++;
+          const startRaw = entry?.cueRange?.startTimeMilliseconds;
+          const hasValidStart =
+            typeof startRaw === 'number' ||
+            (typeof startRaw === 'string' && startRaw.trim().length > 0);
+          if (hasValidStart) {
+            const startMs = typeof startRaw === 'number' ? startRaw : Number(startRaw.trim());
+            if (Number.isFinite(startMs) && startMs >= 0) {
+              timedSyncedLines.push({ timeMs: startMs, text: cleanLine });
+            }
+          }
         }
+      }
+      if (localCount > 0) {
+        capturedTimedLyrics = true;
       }
     }
     for (const val of Object.values(node)) {
@@ -823,7 +851,20 @@ export function extractYTMusicLyricsFromBrowse(json: unknown): string | null {
 
   walk(json);
 
-  const candidate = foundPlain || (timedLines.length >= 4 ? timedLines.join('\n') : '');
+  // Prefer genuine synced timedLyricsData with cueRange.startTimeMilliseconds!
+  if (timedSyncedLines.length >= 4) {
+    const cleanedTimed = timedSyncedLines
+      .filter((item) => !/^source:\s*/i.test(item.text) && !/^sumber:\s*/i.test(item.text))
+      .sort((a, b) => a.timeMs - b.timeMs);
+    if (cleanedTimed.length >= 4) {
+      const plainCheck = cleanedTimed.map((i) => i.text).join('\n');
+      if (plainCheck.length >= 24 && !YT_NO_LYRICS_PATTERNS.some((re) => re.test(plainCheck))) {
+        return cleanedTimed.map((i) => `${formatMsToLrcTag(i.timeMs)}${i.text}`).join('\n');
+      }
+    }
+  }
+
+  const candidate = foundPlain || (timedPlainLines.length >= 4 ? timedPlainLines.join('\n') : '');
   if (!candidate) return null;
 
   const cleanedLines = candidate
@@ -839,13 +880,32 @@ export function extractYTMusicLyricsFromBrowse(json: unknown): string | null {
   return joined;
 }
 
+export function extractYTMusicLyricsPayloadFromBrowse(
+  json: unknown
+): { syncedLrc?: string; plainLyrics?: string; source: string } | null {
+  const extracted = extractYTMusicLyricsFromBrowse(json);
+  if (!extracted) return null;
+  const syncedMatches = extracted.match(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g);
+  if (syncedMatches && syncedMatches.length >= 4) {
+    return {
+      syncedLrc: extracted,
+      source: 'YT Music Synced',
+    };
+  }
+  return {
+    plainLyrics: extracted,
+    source: 'Lirik YT Music',
+  };
+}
+
 /**
- * Fetches native YouTube Music plain lyrics via InnerTube `next` -> `browse` (`MPLYt...`).
+ * Fetches native YouTube Music lyrics (synced timedLyricsData when available, else plain)
+ * via InnerTube `next` -> `browse` (`MPLYt...`).
  */
-export async function fetchYTMusicPlainLyrics(
+export async function fetchYTMusicNativeLyrics(
   videoId: string,
   session?: YTMusicCookieSession | null
-): Promise<string | null> {
+): Promise<{ syncedLrc?: string; plainLyrics?: string; source: string } | null> {
   const cleanId = String(videoId || '').trim();
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(cleanId)) return null;
   try {
@@ -858,8 +918,19 @@ export async function fetchYTMusicPlainLyrics(
       INNERTUBE_PROFILES.webRemix,
       session
     );
-    return extractYTMusicLyricsFromBrowse(browseJson);
+    return extractYTMusicLyricsPayloadFromBrowse(browseJson);
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetches native YouTube Music plain/synced lyrics text via InnerTube `next` -> `browse` (`MPLYt...`).
+ */
+export async function fetchYTMusicPlainLyrics(
+  videoId: string,
+  session?: YTMusicCookieSession | null
+): Promise<string | null> {
+  const res = await fetchYTMusicNativeLyrics(videoId, session);
+  return res?.syncedLrc ?? res?.plainLyrics ?? null;
 }

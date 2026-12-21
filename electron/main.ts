@@ -18,7 +18,13 @@ import {
   writeAuroraSyncVault,
 } from './services/ytmusic';
 import { clearStreamCache, clearStreamCacheForVideo, resolveAudioStream } from './services/streamExtractor';
-import { fetchLyrics, fetchSponsorBlockSegments, translateLines } from './services/lyrics';
+import {
+  clearLyricsCache,
+  fetchLyrics,
+  fetchSponsorBlockSegments,
+  setLyricsCacheDir,
+  translateLines,
+} from './services/lyrics';
 import { fetchSpotifyPreview, matchSpotifySeedsToYTMusic } from './services/spotifyImport';
 import {
   clearSpotifyMatchCache,
@@ -68,23 +74,47 @@ interface CachedRamStream {
   mimeType: string;
   createdAt: number;
 }
+interface InFlightPrefetch {
+  ac: AbortController;
+  done: Promise<void>;
+}
 const streamTickets = new Map<string, ProxyStreamTicket>();
 const ramStreamCache = new Map<string, CachedRamStream>();
-const ramStreamInFlight = new Map<string, AbortController>();
+const ramStreamInFlight = new Map<string, InFlightPrefetch>();
 const ramStreamUncacheable = new Set<string>();
 const MAX_RAM_STREAM_BYTES = 24 * 1024 * 1024;
 const MAX_RAM_STREAM_ENTRIES = 3;
 const MAX_CONCURRENT_PREFETCHES = 2;
 
+function saveRamStreamEntry(ticketId: string, buffer: Buffer, mimeType: string): void {
+  if (buffer.length <= 0 || buffer.length > MAX_RAM_STREAM_BYTES || !streamTickets.has(ticketId)) {
+    return;
+  }
+  ramStreamCache.delete(ticketId);
+  ramStreamCache.set(ticketId, {
+    buffer,
+    mimeType: mimeType || 'audio/mp4',
+    createdAt: Date.now(),
+  });
+  while (ramStreamCache.size > MAX_RAM_STREAM_ENTRIES) {
+    const oldest = ramStreamCache.keys().next().value;
+    if (oldest) ramStreamCache.delete(oldest);
+    else break;
+  }
+}
+
 function purgeTicketResources(ticketId: string): void {
   const inflight = ramStreamInFlight.get(ticketId);
   if (inflight) {
-    inflight.abort();
+    inflight.ac.abort();
     ramStreamInFlight.delete(ticketId);
   }
   ramStreamCache.delete(ticketId);
   ramStreamUncacheable.delete(ticketId);
 }
+
+let activeRamTees = 0;
+const MAX_CONCURRENT_TEES = 2;
 
 function prefetchStreamToRam(ticketId: string, ticket: ProxyStreamTicket): void {
   if (
@@ -97,31 +127,34 @@ function prefetchStreamToRam(ticketId: string, ticket: ProxyStreamTicket): void 
   if (ramStreamInFlight.size >= MAX_CONCURRENT_PREFETCHES) {
     const oldestKey = ramStreamInFlight.keys().next().value;
     if (oldestKey) {
-      ramStreamInFlight.get(oldestKey)?.abort();
+      ramStreamInFlight.get(oldestKey)?.ac.abort();
       ramStreamInFlight.delete(oldestKey);
     }
   }
   const ac = new AbortController();
   const timeout = setTimeout(() => ac.abort(), 25_000);
-  ramStreamInFlight.set(ticketId, ac);
-  void (async () => {
+  const done = (async () => {
     try {
       const resp = await fetch(ticket.url, {
         headers: { 'User-Agent': ticket.userAgent },
         signal: ac.signal,
       });
-      if (!resp.ok || !resp.body) return;
+      if (!resp.ok || !resp.body) {
+        void resp.body?.cancel().catch(() => undefined);
+        return;
+      }
       const cl = Number(resp.headers.get('content-length') || '0');
       if (cl > MAX_RAM_STREAM_BYTES) {
         ramStreamUncacheable.add(ticketId);
+        void resp.body.cancel().catch(() => undefined);
         return;
       }
       const chunks: Buffer[] = [];
       let total = 0;
       const reader = resp.body.getReader();
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const { done: streamDone, value } = await reader.read();
+        if (streamDone) break;
         if (!value) continue;
         total += value.byteLength;
         if (total > MAX_RAM_STREAM_BYTES) {
@@ -135,26 +168,24 @@ function prefetchStreamToRam(ticketId: string, ticket: ProxyStreamTicket): void 
         }
         chunks.push(Buffer.from(value));
       }
-      if (total > 0 && !ac.signal.aborted && streamTickets.has(ticketId)) {
-        ramStreamCache.delete(ticketId);
-        ramStreamCache.set(ticketId, {
-          buffer: Buffer.concat(chunks, total),
-          mimeType: resp.headers.get('content-type') || ticket.mimeType || 'audio/mp4',
-          createdAt: Date.now(),
-        });
-        while (ramStreamCache.size > MAX_RAM_STREAM_ENTRIES) {
-          const oldest = ramStreamCache.keys().next().value;
-          if (oldest) ramStreamCache.delete(oldest);
-          else break;
-        }
+      const lengthMatches = cl > 0 ? total === cl : true;
+      if (total > 0 && lengthMatches && !ac.signal.aborted && streamTickets.has(ticketId)) {
+        saveRamStreamEntry(
+          ticketId,
+          Buffer.concat(chunks, total),
+          resp.headers.get('content-type') || ticket.mimeType || 'audio/mp4'
+        );
       }
     } catch {
       // Non-fatal; direct streaming proxy still handles playback
     } finally {
       clearTimeout(timeout);
-      ramStreamInFlight.delete(ticketId);
+      if (ramStreamInFlight.get(ticketId)?.ac === ac) {
+        ramStreamInFlight.delete(ticketId);
+      }
     }
   })();
+  ramStreamInFlight.set(ticketId, { ac, done });
 }
 
 function parseHttpRange(rangeHeader: string, total: number): { start: number; end: number } | 'invalid' {
@@ -312,6 +343,33 @@ function startLocalAudioProxy(): Promise<number> {
           return;
         }
 
+        if (req.destroyed || res.destroyed) return;
+        const ac = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) ac.abort();
+        });
+
+        // If a background preload is already nearly finished, wait briefly (up to 220ms) to serve from RAM
+        const inflightPrefetch = ramStreamInFlight.get(ticketId);
+        if (!ramStreamCache.has(ticketId) && inflightPrefetch) {
+          let waitTimer: NodeJS.Timeout | null = null;
+          let onAbortWait: (() => void) | null = null;
+          try {
+            await Promise.race([
+              inflightPrefetch.done,
+              new Promise<void>((resolveWait) => {
+                waitTimer = setTimeout(resolveWait, 220);
+                onAbortWait = () => resolveWait();
+                ac.signal.addEventListener('abort', onAbortWait, { once: true });
+              }),
+            ]);
+          } finally {
+            if (waitTimer !== null) clearTimeout(waitTimer);
+            if (onAbortWait) ac.signal.removeEventListener('abort', onAbortWait);
+          }
+          if (req.destroyed || res.destroyed || ac.signal.aborted) return;
+        }
+
         // Fast path: serve directly from RAM buffer for instantaneous zero-stutter scrubbing (LRU touch)
         const cached = ramStreamCache.get(ticketId);
         if (cached && cached.buffer.length > 0) {
@@ -347,32 +405,47 @@ function startLocalAudioProxy(): Promise<number> {
           return;
         }
 
-        // Warm the RAM cache in background on first request so all subsequent seeks are instant
-        prefetchStreamToRam(ticketId, ticket);
+        // Zero-contention single upstream fetch: NEVER open duplicate simultaneous full-stream
+        // connections! If an active preload is still running on a full/start-0 GET, abort it cleanly
+        // and tee this single direct response straight into RAM while streaming to the renderer.
+        const reqRange = req.headers.range ? String(req.headers.range).trim() : '';
+        const isFullOrOpenFromZero = !reqRange || /^bytes=0-\s*$/.test(reqRange);
+        const stillInFlight = ramStreamInFlight.get(ticketId);
+        if (stillInFlight && isFullOrOpenFromZero && req.method !== 'HEAD') {
+          stillInFlight.ac.abort();
+          ramStreamInFlight.delete(ticketId);
+        }
 
-        const ac = new AbortController();
-        res.on('close', () => {
-          if (!res.writableEnded) ac.abort();
-        });
         try {
           const upstreamHeaders: Record<string, string> = {
             'User-Agent': ticket.userAgent,
           };
-          if (req.headers.range) {
-            upstreamHeaders.Range = String(req.headers.range);
+          if (reqRange) {
+            upstreamHeaders.Range = reqRange;
           }
-          const upstream = await fetch(ticket.url, {
-            method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-            headers: upstreamHeaders,
-            signal: ac.signal,
-          });
+          const headerTimeout = setTimeout(() => ac.abort(), 22_000);
+          let upstream: Response;
+          try {
+            upstream = await fetch(ticket.url, {
+              method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+              headers: upstreamHeaders,
+              signal: ac.signal,
+            });
+          } finally {
+            clearTimeout(headerTimeout);
+          }
+          if (req.destroyed || res.destroyed || ac.signal.aborted) {
+            void upstream.body?.cancel().catch(() => undefined);
+            return;
+          }
           if (upstream.status === 403 || upstream.status === 410) {
             streamTickets.delete(ticketId);
             purgeTicketResources(ticketId);
             clearStreamCacheForVideo(ticket.videoId);
           }
+          const resolvedMime = upstream.headers.get('content-type') || ticket.mimeType || 'audio/mp4';
           const outHeaders: Record<string, string> = {
-            'Content-Type': upstream.headers.get('content-type') || ticket.mimeType || 'audio/mp4',
+            'Content-Type': resolvedMime,
             'Accept-Ranges': 'bytes',
           };
           const cl = upstream.headers.get('content-length');
@@ -382,13 +455,90 @@ function startLocalAudioProxy(): Promise<number> {
 
           res.writeHead(upstream.status, outHeaders);
           if (req.method === 'HEAD' || !upstream.body) {
+            if (upstream.body) {
+              void upstream.body.cancel().catch(() => undefined);
+            }
             res.end();
             return;
           }
+
+          // Tee full stream (200 or 206 bytes 0-(total-1)/total) into RAM cache with zero extra bandwidth
+          let canTeeToRam = false;
+          let expectedLength = 0;
+          const clNum = Number(cl || '0');
+          if (
+            activeRamTees < MAX_CONCURRENT_TEES &&
+            !ramStreamCache.has(ticketId) &&
+            !ramStreamUncacheable.has(ticketId)
+          ) {
+            if (clNum > MAX_RAM_STREAM_BYTES) {
+              ramStreamUncacheable.add(ticketId);
+            } else if (upstream.status === 200) {
+              canTeeToRam = true;
+              expectedLength = clNum > 0 ? clNum : 0;
+            } else if (upstream.status === 206 && cr) {
+              const m = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(cr.trim());
+              if (m) {
+                const s = parseInt(m[1], 10);
+                const e = parseInt(m[2], 10);
+                const tot = parseInt(m[3], 10);
+                if (s === 0 && tot > 0 && e === tot - 1 && tot <= MAX_RAM_STREAM_BYTES) {
+                  canTeeToRam = true;
+                  expectedLength = tot;
+                }
+              }
+            }
+          }
+
+          const teeChunks: Buffer[] = [];
+          let teeBytes = 0;
+          let teeAborted = false;
+          let teeSlotHeld = false;
+          const releaseTee = () => {
+            teeChunks.length = 0;
+            if (teeSlotHeld) {
+              teeSlotHeld = false;
+              activeRamTees = Math.max(0, activeRamTees - 1);
+            }
+          };
+
           const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
-          nodeStream.on('error', () => res.destroy());
+          if (canTeeToRam) {
+            activeRamTees += 1;
+            teeSlotHeld = true;
+            nodeStream.on('data', (chunk: Buffer) => {
+              if (teeAborted) return;
+              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              teeBytes += buf.length;
+              if (teeBytes > MAX_RAM_STREAM_BYTES) {
+                teeAborted = true;
+                releaseTee();
+                ramStreamUncacheable.add(ticketId);
+              } else {
+                teeChunks.push(buf);
+              }
+            });
+            nodeStream.on('end', () => {
+              const lengthMatches = expectedLength > 0 ? teeBytes === expectedLength : true;
+              if (!teeAborted && !ac.signal.aborted && teeBytes > 0 && lengthMatches) {
+                saveRamStreamEntry(ticketId, Buffer.concat(teeChunks, teeBytes), resolvedMime);
+              }
+              releaseTee();
+            });
+          }
+          nodeStream.on('error', () => {
+            teeAborted = true;
+            releaseTee();
+            res.destroy();
+          });
           res.on('close', () => {
-            if (!res.writableEnded) nodeStream.destroy();
+            if (!res.writableEnded) {
+              teeAborted = true;
+              releaseTee();
+              nodeStream.destroy();
+            } else {
+              releaseTee();
+            }
           });
           nodeStream.pipe(res);
         } catch {
@@ -427,7 +577,7 @@ function createWindow() {
     minHeight: 680,
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#050508',
+    backgroundColor: '#08090c',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -435,6 +585,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -575,6 +726,11 @@ function registerIPC() {
   ipcMain.handle('auth:signIn', () => authService.openLoginWindow(mainWindow));
   ipcMain.handle('auth:signOut', () => authService.signOut());
 
+  const isValidVideoId = (raw: unknown): string | null => {
+    const clean = String(raw ?? '').trim();
+    return /^[A-Za-z0-9_-]{6,20}$/.test(clean) ? clean : null;
+  };
+
   ipcMain.handle('yt:home', () => fetchHomeShelves(authService.getSession()));
   ipcMain.handle('yt:search', (_e, q: string, filter: string) =>
     searchYTMusic(String(q || ''), String(filter || 'songs'), authService.getSession())
@@ -584,7 +740,9 @@ function registerIPC() {
   );
   // Unwrap upNext Track[] to match renderer contract cleanly!
   ipcMain.handle('yt:next', async (_e, videoId: string, playlistId?: string) => {
-    const res = await fetchNextUpTracks(String(videoId || ''), playlistId, authService.getSession());
+    const cleanId = isValidVideoId(videoId);
+    if (!cleanId) return [];
+    const res = await fetchNextUpTracks(cleanId, playlistId, authService.getSession());
     return Array.isArray(res?.upNext) ? res.upNext : [];
   });
   ipcMain.handle('yt:history', () => fetchHistory(authService.getSession()));
@@ -595,69 +753,77 @@ function registerIPC() {
   ipcMain.handle('yt:albums', () =>
     fetchLibraryCollections('FEmusic_liked_albums', authService.getSession())
   );
-  ipcMain.handle('yt:setLike', (_e, videoId: string, like: boolean) =>
-    setLikeStatus(String(videoId || ''), Boolean(like), authService.getSession())
-  );
+  ipcMain.handle('yt:setLike', (_e, videoId: string, like: boolean) => {
+    const cleanId = isValidVideoId(videoId);
+    if (!cleanId) return false;
+    return setLikeStatus(cleanId, Boolean(like), authService.getSession());
+  });
   ipcMain.handle('yt:clearCache', () => {
     clearStreamCache();
     clearSpotifyMatchCache();
+    clearLyricsCache();
     streamTickets.clear();
-    for (const ac of ramStreamInFlight.values()) ac.abort();
+    for (const item of ramStreamInFlight.values()) item.ac.abort();
     ramStreamInFlight.clear();
     ramStreamCache.clear();
     ramStreamUncacheable.clear();
     return true;
   });
 
-  const isValidVideoId = (raw: unknown): string | null => {
-    const clean = String(raw ?? '').trim();
-    return /^[A-Za-z0-9_-]{6,20}$/.test(clean) ? clean : null;
-  };
-
-  ipcMain.handle('yt:resolveStream', async (_e, videoId: string, quality: any, forceRefresh: boolean) => {
-    const cleanId = isValidVideoId(videoId);
-    if (!cleanId) throw new Error('ID lagu tidak valid');
-    evictExpiredStreamTickets(streamTickets, purgeTicketResources);
-    const offlinePath = offlineService.getLocalPath(cleanId);
-    if (offlinePath && !forceRefresh) {
+  ipcMain.handle(
+    'yt:resolveStream',
+    async (_e, videoId: string, quality: any, forceRefresh: boolean, isPreload?: boolean) => {
+      const cleanId = isValidVideoId(videoId);
+      if (!cleanId) throw new Error('ID lagu tidak valid');
+      evictExpiredStreamTickets(streamTickets, purgeTicketResources);
+      const offlinePath = offlineService.getLocalPath(cleanId);
+      if (offlinePath && !forceRefresh) {
+        return {
+          streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/offline/${encodeURIComponent(cleanId)}`,
+          bitrate: 131000,
+          badge: 'OFFLINE M4A',
+          isOffline: true,
+          expiresAt: Date.now() + 24 * 3600_000,
+        };
+      }
+      const candidate = await resolveAudioStream(
+        cleanId,
+        quality || 'high',
+        Boolean(forceRefresh),
+        authService.getSession()
+      );
+      const ticketId = `${cleanId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const ticket: ProxyStreamTicket = {
+        videoId: cleanId,
+        url: candidate.url,
+        userAgent: candidate.userAgent,
+        mimeType: candidate.mimeType,
+        createdAt: Date.now(),
+      };
+      streamTickets.set(ticketId, ticket);
+      while (streamTickets.size > 40) {
+        const oldest = streamTickets.keys().next().value;
+        if (oldest) {
+          streamTickets.delete(oldest);
+          purgeTicketResources(oldest);
+        } else {
+          break;
+        }
+      }
+      // For preloaded upcoming tracks, warm RAM cache in background ahead of track transition
+      if (Boolean(isPreload)) {
+        prefetchStreamToRam(ticketId, ticket);
+      }
       return {
-        streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/offline/${encodeURIComponent(cleanId)}`,
-        bitrate: 131000,
-        badge: 'OFFLINE M4A',
-        isOffline: true,
+        streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/stream/${encodeURIComponent(ticketId)}`,
+        durationSeconds: candidate.durationSeconds,
+        bitrate: candidate.bitrate,
+        badge: candidate.badge,
+        isOffline: false,
+        expiresAt: candidate.expiresAt,
       };
     }
-    const candidate = await resolveAudioStream(
-      cleanId,
-      quality || 'high',
-      Boolean(forceRefresh),
-      authService.getSession()
-    );
-    const ticketId = `${cleanId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    streamTickets.set(ticketId, {
-      videoId: cleanId,
-      url: candidate.url,
-      userAgent: candidate.userAgent,
-      mimeType: candidate.mimeType,
-      createdAt: Date.now(),
-    });
-    while (streamTickets.size > 40) {
-      const oldest = streamTickets.keys().next().value;
-      if (oldest) {
-        streamTickets.delete(oldest);
-        purgeTicketResources(oldest);
-      } else {
-        break;
-      }
-    }
-    return {
-      streamUrl: `http://127.0.0.1:${proxyPort}/proxy/${proxySecret}/stream/${encodeURIComponent(ticketId)}`,
-      durationSeconds: candidate.durationSeconds,
-      bitrate: candidate.bitrate,
-      badge: candidate.badge,
-      isOffline: false,
-    };
-  });
+  );
 
   ipcMain.handle('lyrics:fetch', (_e, title: string, artist: string, dur: number, videoId?: string) => {
     const cleanVid = videoId ? isValidVideoId(videoId) ?? undefined : undefined;
@@ -669,9 +835,12 @@ function registerIPC() {
       authService.getSession()
     );
   });
-  ipcMain.handle('lyrics:translate', (_e, lines: string[], lang: 'id' | 'en') =>
-    translateLines(Array.isArray(lines) ? lines : [], lang === 'en' ? 'en' : 'id')
-  );
+  ipcMain.handle('lyrics:translate', (_e, lines: string[], lang: 'id' | 'en') => {
+    const safeLines = Array.isArray(lines)
+      ? lines.slice(0, 400).map((line) => (typeof line === 'string' ? line.slice(0, 600) : ''))
+      : [];
+    return translateLines(safeLines, lang === 'en' ? 'en' : 'id');
+  });
   ipcMain.handle('lyrics:sponsorBlock', (_e, videoId: string) => {
     const cleanId = isValidVideoId(videoId);
     if (!cleanId) return [];
@@ -777,6 +946,11 @@ function registerIPC() {
   );
 }
 
+// Ensure uninterrupted background audio playback, timers, and autoplay when minimized to tray
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
@@ -805,6 +979,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     const userDataDir = app.getPath('userData');
+    setLyricsCacheDir(userDataDir);
     closeToTray = loadWindowPrefs(userDataDir).closeToTray;
     authService = new YTMusicAuthService(userDataDir);
     offlineService = new OfflineStorageService(userDataDir);

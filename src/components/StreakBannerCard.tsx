@@ -158,7 +158,7 @@ export const StreakBannerCard: React.FC<StreakBannerCardProps> = ({
       pressedScale={0.975}
       hoverLift={-1.5}
       onClick={onClick}
-      className="w-full flex items-center gap-3.5 px-4 py-3.5 rounded-[18px] bg-[#18191e] hover:bg-[#1e1f26] text-left transition-colors"
+      className="w-full flex items-center gap-3.5 px-4 py-3.5 rounded-[18px] bg-[#121319] hover:bg-[#1a1c24] text-left transition-colors"
       style={{
         border: isLit
           ? '1px solid rgba(255, 112, 56, 0.28)'
@@ -196,7 +196,7 @@ export const StreakBannerCard: React.FC<StreakBannerCardProps> = ({
           </span>
           <span className="text-[14px] font-medium text-white/[0.68]">hari berturut-turut</span>
         </div>
-        <div className="text-[12px] text-white/45 mt-0.5 truncate">
+        <div className="text-[12.5px] text-white/[0.62] mt-0.5 truncate">
           {isLit
             ? 'Berkobar'
             : streakDays > 0

@@ -70,7 +70,8 @@ export interface AuroraBridgeAPI {
     resolveStream: (
       videoId: string,
       quality: AudioQuality,
-      forceRefresh?: boolean
+      forceRefresh?: boolean,
+      isPreload?: boolean
     ) => Promise<ResolvedStreamInfo>;
     clearCache: () => Promise<boolean>;
   };

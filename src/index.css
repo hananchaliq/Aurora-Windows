@@ -5,18 +5,19 @@
 :root {
   color-scheme: dark;
   --aurora-bg: #08090c;
-  --aurora-sidebar: #0c0d12;
-  --aurora-card: #15161c;
-  --aurora-card-elevated: #1e2028;
-  --aurora-bar: #0c0d12;
-  --aurora-hairline: rgba(255, 255, 255, 0.08);
+  --aurora-sidebar: #0b0c10;
+  --aurora-card: #121319;
+  --aurora-card-elevated: #1a1c24;
+  --aurora-bar: #0b0c10;
+  --aurora-hairline: rgba(255, 255, 255, 0.07);
+  --aurora-accent: #4cc9f0;
   /* Restrained matte accents derived strictly from official Aurora icon.png */
   --aurora-sky: #4cc9f0;
   --aurora-mint: #4be3ac;
   --aurora-indigo: #7b6ef6;
   --aurora-rose: #fa2d55;
   --aurora-flame: #ff7038;
-  --font-display: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'Inter Variable', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
   --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
 }
 
@@ -46,11 +47,16 @@ h2,
 h3,
 .font-display {
   font-family: var(--font-display);
-  letter-spacing: -0.024em;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
 }
 
 .font-mono-num {
   font-variant-numeric: tabular-nums;
+}
+
+.aurora-artwork-ring {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .titlebar-drag {

@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Search, User } from 'lucide-react';
-import type { YTMusicSessionSummary } from '../types/music';
+import type { AppView, YTMusicSessionSummary } from '../types/music';
 import { AURORA_SPRINGS, TactileGlassButton } from './AuroraMotion';
 
 interface TitleBarProps {
+  activeView: AppView;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit: (q: string) => void;
@@ -20,6 +21,7 @@ interface TitleBarProps {
  * - Pressing squishes (0.90) & darkens; unfocused window smoothly desaturates all 3 dots to #3A3B40
  */
 export const TitleBar: React.FC<TitleBarProps> = ({
+  activeView,
   searchQuery,
   onSearchChange,
   onSearchSubmit,
@@ -214,36 +216,40 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </span>
       </div>
 
-      {/* Centered matte Apple-style search capsule */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSearchSubmit(searchQuery);
-        }}
-        className="titlebar-no-drag flex-1 max-w-[440px] mx-4"
-      >
-        <div className="relative flex items-center">
-          <Search className="w-3.5 h-3.5 text-white/45 absolute left-3.5 pointer-events-none" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cari lagu, album, artis..."
-            className="w-full h-8 pl-9 pr-8 rounded-full bg-[#15161c] hover:bg-[#1c1e26] focus:bg-[#1e2028] border border-white/[0.08] text-[12.5px] text-white placeholder:text-white/42 outline-none transition-colors"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              className="absolute right-2.5 text-white/45 hover:text-white text-sm leading-none"
-              aria-label="Hapus pencarian"
-            >
-              ×
-            </button>
-          )}
-        </div>
-      </form>
+      {/* Centered matte Apple-style search capsule (hidden on Cari view to avoid duplicate input!) */}
+      {activeView !== 'cari' ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSearchSubmit(searchQuery);
+          }}
+          className="titlebar-no-drag flex-1 max-w-[440px] mx-4"
+        >
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-white/[0.58] absolute left-3.5 pointer-events-none" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Cari lagu, album, artis..."
+              className="w-full h-8 pl-9 pr-8 rounded-full bg-[#121319] hover:bg-[#1a1c24] focus:bg-[#1a1c24] border border-white/[0.08] text-[13px] text-white placeholder:text-white/[0.52] outline-none transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                className="absolute right-2.5 text-white/[0.58] hover:text-white text-sm leading-none"
+                aria-label="Hapus pencarian"
+              >
+                ×
+              </button>
+            )}
+          </div>
+        </form>
+      ) : (
+        <div className="flex-1" />
+      )}
 
       {/* Right: Quiet account trigger only (macOS controls are on Top-Left!) */}
       <div className="titlebar-no-drag flex items-center justify-end min-w-[190px]">
@@ -251,7 +257,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           pressedScale={0.95}
           hoverLift={0}
           onClick={onOpenProfile}
-          className="h-7 px-2.5 rounded-full bg-[#15161c] hover:bg-[#1e2028] border border-white/[0.08] text-[12px] font-medium text-white/85 flex items-center gap-2 transition-colors"
+          className="h-7 px-3 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[12.5px] font-medium text-white/[0.88] flex items-center gap-2 transition-colors"
           title="Akun & Profil Kamu"
         >
           {session.profile?.avatarURL ? (

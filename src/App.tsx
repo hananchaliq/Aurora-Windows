@@ -6,6 +6,7 @@ import {
   type AppUpdateInfo,
   type AppView,
   type CollectionDetail,
+  type LibrarySegment,
   type MusicCollectionItem,
   type RightPanelTab,
   type Track,
@@ -67,8 +68,10 @@ export const App: React.FC = () => {
   const [fullPlayerInitialTab, setFullPlayerInitialTab] = useState<FullPlayerCenterMode>(initialParams.initialTab);
   const [spotifyModalOpen, setSpotifyModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [librarySegment, setLibrarySegment] = useState<LibrarySegment>('semua');
   const [selectedLocalPlaylistId, setSelectedLocalPlaylistId] = useState<string | null>(null);
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetail | null>(null);
+  const [collectionOriginView, setCollectionOriginView] = useState<AppView>('beranda');
   const [isLoadingCollection, setIsLoadingCollection] = useState(false);
   const [posterTargetTrack, setPosterTargetTrack] = useState<Track | null>(null);
   const [shuffleToast, setShuffleToast] = useState<string | null>(null);
@@ -285,7 +288,6 @@ export const App: React.FC = () => {
   const likedIds = useMemo(() => new Set(snap.likedTracks.map((t) => t.id)), [snap.likedTracks]);
   const offlineIds = useMemo(() => new Set(snap.offlineTracks.map((r) => r.id)), [snap.offlineTracks]);
   const downloadingIds = useMemo(() => new Set(snap.downloadingIds), [snap.downloadingIds]);
-  const smartInjectedIDs = useMemo(() => new Set(snap.smartInjectedTrackIDs), [snap.smartInjectedTrackIDs]);
 
   const recentlyPlayed = useMemo(() => snap.history.map((h) => h.track), [snap.history]);
   const topStats = useMemo(
@@ -297,7 +299,7 @@ export const App: React.FC = () => {
   );
 
   const handleOpenCollection = async (item: MusicCollectionItem) => {
-    setActiveView('beranda');
+    setCollectionOriginView(activeView);
     if (!window.auroraAPI) {
       setSelectedCollection({ item, tracks: DEMO_TRACKS });
       return;
@@ -314,14 +316,28 @@ export const App: React.FC = () => {
     }
   };
 
+  const collectionBackLabel =
+    collectionOriginView === 'pustaka'
+      ? 'Pustaka'
+      : collectionOriginView === 'cari'
+        ? 'Cari'
+        : 'Beranda';
+
+  const clearSelectedCollection = useCallback(() => {
+    collectionReqGenRef.current += 1;
+    setIsLoadingCollection(false);
+    setSelectedCollection(null);
+  }, []);
+
   const handleOpenPoster = (track: Track) => {
+    clearSelectedCollection();
     setPosterTargetTrack(track);
     setActiveView('poster');
   };
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="h-screen w-screen bg-[#050508] text-white overflow-hidden relative">
+      <div className="h-screen w-screen bg-[#08090c] text-white overflow-hidden relative">
         {/* Main Desktop Shell with exact iOS fullScreenCover background depth scaling */}
         <motion.div
           aria-hidden={fullPlayerOpen || spotifyModalOpen}
@@ -331,47 +347,68 @@ export const App: React.FC = () => {
             opacity: fullPlayerOpen ? 0.52 : 1,
           }}
           transition={AURORA_SPRINGS.glass}
-          className="h-full w-full flex flex-col bg-[#050508] overflow-hidden origin-center"
+          className="h-full w-full flex flex-col bg-[#08090c] overflow-hidden origin-center"
         >
           <TitleBar
+            activeView={activeView}
             searchQuery={searchQuery}
             onSearchChange={(q) => {
               setSearchQuery(q);
-              if (q.trim() && activeView !== 'cari') setActiveView('cari');
+              if (q.trim() && (activeView !== 'cari' || selectedCollection !== null)) {
+                clearSelectedCollection();
+                setActiveView('cari');
+              }
             }}
             onSearchSubmit={(q) => {
+              clearSelectedCollection();
               setSearchQuery(q);
               setActiveView('cari');
             }}
             session={snap.session}
-            onOpenProfile={() => setActiveView('kamu')}
+            onOpenProfile={() => {
+              clearSelectedCollection();
+              setActiveView('kamu');
+            }}
           />
 
           <div className="flex-1 flex min-h-0">
             <Sidebar
               activeView={activeView}
+              librarySegment={librarySegment}
+              selectedLocalPlaylistId={selectedLocalPlaylistId}
               onSelectView={(v) => {
-                collectionReqGenRef.current += 1;
-                setIsLoadingCollection(false);
+                clearSelectedCollection();
                 setActiveView(v);
-                setSelectedCollection(null);
-                if (v === 'pustaka') setSelectedLocalPlaylistId(null);
+                if (v === 'pustaka') {
+                  setSelectedLocalPlaylistId(null);
+                  setLibrarySegment('semua');
+                }
                 if (v !== 'poster') setPosterTargetTrack(null);
               }}
+              onOpenLibraryTab={(seg) => {
+                clearSelectedCollection();
+                setSelectedLocalPlaylistId(null);
+                setLibrarySegment(seg);
+                setActiveView('pustaka');
+              }}
               likedCount={snap.likedTracks.length}
+              offlineCount={snap.offlineTracks.length}
+              historyCount={snap.history.length}
               localPlaylists={snap.localPlaylists}
               onCreatePlaylist={() => {
+                clearSelectedCollection();
                 const pl = auroraEngine.createLocalPlaylist(`Playlist #${snap.localPlaylists.length + 1}`);
                 setSelectedLocalPlaylistId(pl.id);
                 setActiveView('pustaka');
               }}
               onSelectLocalPlaylist={(id) => {
+                clearSelectedCollection();
                 setSelectedLocalPlaylistId(id);
                 setActiveView('pustaka');
               }}
             />
 
-            <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#050508]">
+            <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#08090c]">
               {/* Sleek dismissible obsidian In-App Update Banner */}
               <AnimatePresence>
                 {appUpdate?.hasUpdate && dismissedUpdateVersion !== appUpdate.latestVersion && (
@@ -424,14 +461,14 @@ export const App: React.FC = () => {
 
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={activeView}
+                  key={selectedCollection ? `collection_${selectedCollection.item.id}` : activeView}
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={AURORA_SPRINGS.glass}
                   className="min-h-full"
                 >
-                  {activeView === 'beranda' && (
+                  {(activeView === 'beranda' || selectedCollection !== null) && (
                     <HomeView
                       session={snap.session}
                       shelves={snap.homeShelves}
@@ -446,14 +483,17 @@ export const App: React.FC = () => {
                       downloadingIds={downloadingIds}
                       localPlaylists={snap.localPlaylists}
                       selectedCollection={selectedCollection}
+                      collectionBackLabel={collectionBackLabel}
                       isLoadingCollection={isLoadingCollection}
                       onRefresh={() => void auroraEngine.refreshHomeAndAccount()}
-                      onOpenStats={() => setActiveView('statistik')}
+                      onOpenStats={() => {
+                        clearSelectedCollection();
+                        setActiveView('statistik');
+                      }}
                       onOpenCollection={(item) => void handleOpenCollection(item)}
                       onCloseCollection={() => {
-                        collectionReqGenRef.current += 1;
-                        setIsLoadingCollection(false);
-                        setSelectedCollection(null);
+                        clearSelectedCollection();
+                        setActiveView(collectionOriginView);
                       }}
                       onPlayTrack={(track, list, src) => void auroraEngine.playTrack(track, list, src)}
                       onToggleLike={(t) => void auroraEngine.toggleLike(t)}
@@ -470,13 +510,14 @@ export const App: React.FC = () => {
                       }}
                       onOpenPoster={handleOpenPoster}
                       onSearchMood={(mood) => {
+                        clearSelectedCollection();
                         setSearchQuery(mood);
                         setActiveView('cari');
                       }}
                     />
                   )}
 
-                  {activeView === 'cari' && (
+                  {!selectedCollection && activeView === 'cari' && (
                     <SearchView
                       query={searchQuery}
                       onQueryChange={setSearchQuery}
@@ -508,14 +549,18 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeView === 'pustaka' && (
+                  {!selectedCollection && activeView === 'pustaka' && (
                     <LibraryView
+                      activeSegment={librarySegment}
+                      onChangeSegment={setLibrarySegment}
                       likedTracks={snap.likedTracks}
                       recentlyPlayed={recentlyPlayed}
+                      history={snap.history}
                       localPlaylists={snap.localPlaylists}
                       ytPlaylists={snap.ytPlaylists}
                       ytAlbums={snap.ytAlbums}
                       offlineTracks={snap.offlineTracks}
+                      offlineStorageStats={snap.offlineStorageStats}
                       topStats={topStats}
                       selectedPlaylistId={selectedLocalPlaylistId}
                       onSelectPlaylistId={setSelectedLocalPlaylistId}
@@ -561,7 +606,7 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {(activeView === 'kamu' || activeView === 'riwayat' || activeView === 'statistik') && (
+                  {!selectedCollection && (activeView === 'kamu' || activeView === 'riwayat' || activeView === 'statistik') && (
                     <ProfileView
                       mode={activeView === 'kamu' ? 'hub' : activeView}
                       session={snap.session}
@@ -604,7 +649,7 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeView === 'audiofx' && (
+                  {!selectedCollection && activeView === 'audiofx' && (
                     <AudioFXView
                       effectTemplate={snap.effectTemplate}
                       spatial8DEnabled={snap.spatial8DEnabled}
@@ -636,7 +681,7 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeView === 'poster' && (
+                  {!selectedCollection && activeView === 'poster' && (
                     <PosterStudioView
                       track={posterTargetTrack || snap.currentTrack}
                       availableTracks={[
@@ -654,7 +699,7 @@ export const App: React.FC = () => {
                     />
                   )}
 
-                  {activeView === 'settings' && (
+                  {!selectedCollection && activeView === 'settings' && (
                     <SettingsView
                       quality={snap.quality}
                       crossfadeSeconds={snap.crossfadeSeconds}
@@ -690,18 +735,23 @@ export const App: React.FC = () => {
                   currentTrack={snap.currentTrack}
                   isPlaying={snap.isPlaying}
                   currentTime={snap.currentTime}
+                  playbackRate={snap.playbackRate}
                   lyrics={snap.lyrics}
                   isLoadingLyrics={snap.isLoadingLyrics}
+                  lyricsTimingOffsetSeconds={snap.lyricsTimingOffsetSeconds}
                   translateLang={snap.translateLang}
                   translatedLines={snap.translatedLines}
                   isTranslatingLyrics={snap.isTranslatingLyrics}
                   onTranslateChange={(lang) => void auroraEngine.setLyricsTranslation(lang)}
+                  onNudgeLyricsOffset={(delta) => auroraEngine.nudgeLyricsTimingOffset(delta)}
+                  onResetLyricsOffset={() => auroraEngine.setLyricsTimingOffset(0)}
                   onSeekTo={(sec) => auroraEngine.seekAndPlay(sec)}
                   queue={snap.queue}
                   currentIndex={snap.currentIndex}
-                  smartInjectedIDs={smartInjectedIDs}
                   onJumpToQueue={(idx) => void auroraEngine.jumpToQueueIndex(idx)}
                   onRemoveFromQueue={(idx) => auroraEngine.removeFromQueueAt(idx)}
+                  onReorderQueue={(fromIdx, toIdx) => auroraEngine.reorderQueueItem(fromIdx, toIdx)}
+                  onClearUpNext={() => auroraEngine.clearUpNext()}
                   listenRoom={snap.listenRoom}
                   onHostInternetRoom={() => void auroraEngine.hostInternetListenRoom()}
                   onJoinInternetRoom={(input) => void auroraEngine.joinInternetListenRoom(input)}
@@ -745,9 +795,15 @@ export const App: React.FC = () => {
             }}
             onOpenPoster={() => {
               if (snap.currentTrack) handleOpenPoster(snap.currentTrack);
-              else setActiveView('poster');
+              else {
+                clearSelectedCollection();
+                setActiveView('poster');
+              }
             }}
-            onOpenAudioFX={() => setActiveView('audiofx')}
+            onOpenAudioFX={() => {
+              clearSelectedCollection();
+              setActiveView('audiofx');
+            }}
             onOpenPanelTab={handleOpenPanelTab}
             onVolumeChange={(v) => auroraEngine.setVolume(v)}
             onToggleMute={() => auroraEngine.toggleMute()}
@@ -767,6 +823,7 @@ export const App: React.FC = () => {
               track={snap.currentTrack}
               lyrics={snap.lyrics}
               isLoadingLyrics={snap.isLoadingLyrics}
+              lyricsTimingOffsetSeconds={snap.lyricsTimingOffsetSeconds}
               translateLang={snap.translateLang}
               translatedLines={snap.translatedLines}
               isTranslatingLyrics={snap.isTranslatingLyrics}
@@ -785,9 +842,12 @@ export const App: React.FC = () => {
               repeatMode={snap.repeatMode}
               queue={snap.queue}
               currentIndex={snap.currentIndex}
-              smartInjectedIDs={smartInjectedIDs}
               onJumpToQueue={(idx) => void auroraEngine.jumpToQueueIndex(idx)}
               onRemoveFromQueue={(idx) => auroraEngine.removeFromQueueAt(idx)}
+              onReorderQueue={(fromIdx, toIdx) => auroraEngine.reorderQueueItem(fromIdx, toIdx)}
+              onClearUpNext={() => auroraEngine.clearUpNext()}
+              onNudgeLyricsOffset={(delta) => auroraEngine.nudgeLyricsTimingOffset(delta)}
+              onResetLyricsOffset={() => auroraEngine.setLyricsTimingOffset(0)}
               onClose={() => setFullPlayerOpen(false)}
               onTogglePlay={() => auroraEngine.togglePlayPause()}
               onPrev={() => void auroraEngine.previousTrack()}
@@ -806,9 +866,15 @@ export const App: React.FC = () => {
               }}
               onOpenPoster={() => {
                 if (snap.currentTrack) handleOpenPoster(snap.currentTrack);
-                else setActiveView('poster');
+                else {
+                  clearSelectedCollection();
+                  setActiveView('poster');
+                }
               }}
-              onOpenAudioFX={() => setActiveView('audiofx')}
+              onOpenAudioFX={() => {
+                clearSelectedCollection();
+                setActiveView('audiofx');
+              }}
               onOpenQueue={() => {
                 setRightPanelTab('queue');
                 setRightPanelOpen(true);
@@ -826,6 +892,7 @@ export const App: React.FC = () => {
           open={spotifyModalOpen}
           onClose={() => setSpotifyModalOpen(false)}
           onImported={(title, tracks) => {
+            clearSelectedCollection();
             const pl = auroraEngine.createLocalPlaylist(title, tracks);
             setSelectedLocalPlaylistId(pl.id);
             setActiveView('pustaka');

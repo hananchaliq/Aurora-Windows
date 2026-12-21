@@ -28,7 +28,6 @@ import { StreakBannerCard } from '../components/StreakBannerCard';
 import { TrackRow } from '../components/TrackRow';
 import {
   AuroraSpringSwitch,
-  TactileBounceButton,
   TactileGlassButton,
 } from '../components/AuroraMotion';
 
@@ -282,35 +281,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     {
       icon: <ImageIcon className="w-[18px] h-[18px]" />,
       title: 'Poster 3D & Story Studio',
-      badge: 'AI Depth + 12',
       onClick: () => onNavigate('poster'),
     },
     {
       icon: <Users className="w-[18px] h-[18px]" />,
       title: 'Dengar Bersama',
-      badge: 'Lintas OS',
       onClick: onOpenSyncPanel,
     },
     {
       icon: <Settings className="w-[18px] h-[18px]" />,
-      title: 'Pengaturan lengkap',
+      title: 'Pengaturan',
       onClick: () => onNavigate('settings'),
     },
   ];
 
   return (
     <div className="px-7 py-6 space-y-5 pb-12 max-w-[780px] mx-auto">
-      {/* Exact Aurora iOS Kamu Header Row */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Kamu</h1>
-        <TactileBounceButton
-          onClick={() => onNavigate('settings')}
-          className="w-10 h-10 rounded-full bg-[#18191e] hover:bg-[#212229] border border-white/[0.08] text-white flex items-center justify-center transition-colors"
-          aria-label="Pengaturan"
-        >
-          <Settings className="w-[18px] h-[18px]" />
-        </TactileBounceButton>
-      </div>
+      <h1 className="text-[28px] font-bold tracking-tight text-white leading-none">Kamu</h1>
 
       {/* Exact Aurora iOS Streak Banner */}
       <StreakBannerCard
@@ -332,13 +319,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span className="w-7 flex items-center justify-center text-white/[0.88] shrink-0">
                 {row.icon}
               </span>
-              <span className="flex-1 text-[14.5px] font-medium text-white">{row.title}</span>
+              <span className="flex-1 text-[14.5px] font-medium text-white/[0.94]">{row.title}</span>
               {row.badge && (
-                <span className="text-[12.5px] font-medium text-white/45 font-mono-num">
+                <span className="text-[13px] font-medium text-white/[0.62] font-mono-num">
                   {row.badge}
                 </span>
               )}
-              <ChevronRight className="w-4 h-4 text-white/40 shrink-0" />
+              <ChevronRight className="w-4 h-4 text-white/[0.52] shrink-0" />
             </TactileGlassButton>
             {idx < hubRows.length - 1 && (
               <div className="h-px bg-white/[0.08] ml-[54px]" />
