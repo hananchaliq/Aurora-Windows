@@ -648,10 +648,10 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
         <AmbientMeshBackdrop artworkUrl={art} isPlaying={isPlaying} />
 
         {/* Top Bar — Clean & purposeful (no vanity brand pill) */}
-        <div className="relative z-20 flex items-center justify-between px-8 pt-6 pb-3 max-w-[1220px] w-full mx-auto">
+        <div className="relative z-20 flex items-center justify-between px-6 pt-4 pb-2 max-w-[1100px] w-full mx-auto">
           <TactileBounceButton
             onClick={onClose}
-            className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-2xl flex items-center justify-center text-white transition-colors"
+            className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md flex items-center justify-center text-white transition-colors"
             aria-label="Tutup pemutar"
           >
             <ChevronDown className="w-5 h-5" />
@@ -665,7 +665,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
                 onClose();
                 onOpenAudioFX();
               }}
-              className="px-3.5 py-1.5 rounded-full bg-white/[0.09] hover:bg-white/[0.15] backdrop-blur-2xl flex items-center gap-2 transition-colors"
+              className="px-3 py-1 rounded-full bg-white/[0.09] hover:bg-white/[0.15] backdrop-blur-md flex items-center gap-2 transition-colors"
               title="Atur Suara & Efek Audio"
             >
               <LiveAudioVisualizerBars
@@ -684,7 +684,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
           )}
 
           {/* Split vs Focus Desktop Layout Switcher */}
-          <div className="flex items-center gap-1 p-1 rounded-full bg-white/[0.08] backdrop-blur-2xl">
+          <div className="flex items-center gap-1 p-1 rounded-full bg-white/[0.08] backdrop-blur-md">
             <button
               type="button"
               onClick={() => setDesktopLayout('split')}
@@ -755,7 +755,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
 
         {/* Main Content: Apple Music macOS Split Widescreen vs Focus Mode */}
         {desktopLayout === 'split' ? (
-          <div className="relative z-10 flex-1 min-h-0 max-w-[1220px] w-full mx-auto px-10 pb-8 pt-2 grid grid-cols-1 lg:grid-cols-[minmax(340px,420px)_minmax(0,1fr)] gap-10 lg:gap-14 items-center">
+          <div className="relative z-10 flex-1 min-h-0 max-w-[1100px] w-full mx-auto px-7 pb-5 pt-1 grid grid-cols-1 lg:grid-cols-[minmax(300px,370px)_minmax(0,1fr)] gap-8 lg:gap-10 items-center">
             {/* LEFT COLUMN: Artwork + Track Metadata + Matte Scrubber + Controls */}
             <div className="flex flex-col items-center justify-center gap-6 w-full max-w-[420px] mx-auto">
               <FullPlayerCoverArtwork
@@ -772,7 +772,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
             </div>
 
             {/* RIGHT COLUMN: Live Pane (`Lirik | Antrean | Chord`) — Single clean header */}
-            <div className="hidden lg:flex flex-col h-full max-h-[680px] min-h-0 rounded-[24px] bg-white/[0.045] backdrop-blur-2xl px-7 py-5 overflow-hidden">
+            <div className="hidden lg:flex flex-col h-full max-h-[590px] min-h-0 rounded-[20px] bg-white/[0.045] backdrop-blur-lg px-5 py-4 overflow-hidden">
               <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.08] mb-3 shrink-0">
                 <div className="inline-flex items-center p-1 rounded-full bg-white/[0.08]">
                   {(
