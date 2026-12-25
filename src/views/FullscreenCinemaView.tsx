@@ -643,7 +643,7 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={AURORA_SPRINGS.glass}
-        className="isolate fixed inset-0 z-[70] bg-[#08090c] flex flex-col overflow-hidden"
+        className="titlebar-no-drag isolate fixed inset-0 z-[70] bg-[#08090c] flex flex-col overflow-hidden"
       >
         <AmbientMeshBackdrop artworkUrl={art} isPlaying={isPlaying} />
 
