@@ -2,7 +2,7 @@
   "name": "aurora-windows",
   "productName": "Aurora",
   "author": "Aurora Music",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Aurora Music v1.6.0 for Windows — Smooth Fade Audio Engine, Theme-Aware Smart Shuffle, Flagship Library, Enhanced Lyrics Calibration, Live Photo 3D v2 & AURORA_SYNC_V2 Cross-OS Sync",
   "main": "dist-electron/main.js",
   "private": true,

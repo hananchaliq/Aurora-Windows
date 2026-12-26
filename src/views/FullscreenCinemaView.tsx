@@ -724,35 +724,6 @@ export const FullscreenCinemaView: React.FC<FullscreenCinemaViewProps> = ({
           </div>
         </div>
 
-        {/* Shuffle Toast Pill */}
-        <div className="h-0 relative z-30 w-full flex justify-center pointer-events-none">
-          <AnimatePresence>
-            {shuffleToast && (
-              <motion.div
-                key={shuffleToast}
-                initial={{ opacity: 0, y: -6, scale: 0.9 }}
-                animate={{ opacity: 1, y: 2, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                transition={AURORA_SPRINGS.tactileGlass}
-                className="absolute top-0 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#12141c]/[0.92] backdrop-blur-2xl border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
-              >
-                {shuffleMode === 'smart' ? (
-                  <Sparkles className="w-3.5 h-3.5 text-[#4BE3AC]" />
-                ) : (
-                  <Shuffle
-                    className={`w-3.5 h-3.5 ${
-                      shuffleMode === 'standard' ? 'text-[#4CC9F0]' : 'text-white/70'
-                    }`}
-                  />
-                )}
-                <span className="text-[12px] font-semibold text-white whitespace-nowrap">
-                  {shuffleToast}
-                </span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
         {/* Main Content: Apple Music macOS Split Widescreen vs Focus Mode */}
         {desktopLayout === 'split' ? (
           <div className="relative z-10 flex-1 min-h-0 max-w-[1100px] w-full mx-auto px-7 pb-5 pt-1 grid grid-cols-1 lg:grid-cols-[minmax(300px,370px)_minmax(0,1fr)] gap-8 lg:gap-10 items-center">
