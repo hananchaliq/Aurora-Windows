@@ -209,8 +209,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const scrubberActive = isDraggingBar || isHoveringBar;
 
   return (
-    <footer className="relative h-[84px] shrink-0 border-t border-white/[0.07] bg-[#0b0c10] px-4 flex items-center z-40">
-      <div className="relative z-10 w-full grid grid-cols-[minmax(200px,1fr)_minmax(310px,1.45fr)_minmax(240px,1fr)] items-center gap-3">
+    <footer className="relative h-[82px] shrink-0 mx-2.5 mb-2.5 rounded-[22px] ios27-glass-elevated px-3.5 sm:px-4 flex items-center z-40">
+      <div className="relative z-10 w-full grid grid-cols-[minmax(130px,1fr)_minmax(210px,1.4fr)_minmax(130px,1fr)] items-center gap-2 sm:gap-3">
         {/* LEFT: Clean crisp artwork + title/artist + Like */}
         <div className="flex items-center gap-3 min-w-0">
           <TactileBounceButton
@@ -566,7 +566,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             </TactileBounceButton>
           )}
 
-          <div className="flex items-center gap-1.5 ml-1.5 mr-0.5 shrink-0">
+          <div className="flex items-center gap-1.5 ml-1 mr-0.5 shrink-0">
             <TactileBounceButton
               onClick={onToggleMute}
               className="text-white/[0.64] hover:text-white transition-colors shrink-0"
@@ -582,7 +582,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               step={0.01}
               value={isMuted ? 0 : volume}
               onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-              className="aurora-slider w-[68px] xl:w-[80px] min-w-0 shrink-0"
+              className="hidden md:block aurora-slider w-[60px] xl:w-[80px] min-w-0 shrink-0"
               aria-label="Volume"
             />
           </div>

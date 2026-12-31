@@ -11,6 +11,7 @@ interface TitleBarProps {
   onSearchSubmit: (q: string) => void;
   session: YTMusicSessionSummary;
   onOpenProfile: () => void;
+  rightAccessory?: React.ReactNode;
 }
 
 /**
@@ -27,6 +28,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onSearchSubmit,
   session,
   onOpenProfile,
+  rightAccessory,
 }) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFocused, setIsFocused] = useState(true);
@@ -93,10 +95,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         if ((e.target as HTMLElement).closest('.titlebar-no-drag')) return;
         void handleToggleMax();
       }}
-      className="titlebar-drag h-11 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#08090c] z-40"
+      className="titlebar-drag h-11 shrink-0 flex items-center justify-between px-3 sm:px-4 border-b border-white/[0.08] ios27-glass z-40"
     >
       {/* Top-Left: Exact macOS Traffic Lights + clean hairline + Aurora display wordmark */}
-      <div className="flex items-center gap-3.5 min-w-[190px]">
+      <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-[96px] sm:min-w-[170px] shrink-0">
         <div
           onMouseEnter={() => setLightsHovered(true)}
           onMouseLeave={() => setLightsHovered(false)}
@@ -210,20 +212,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </motion.button>
         </div>
 
-        <div className="w-px h-3.5 bg-white/[0.08]" />
-        <span className="font-display text-[14px] font-bold tracking-[-0.02em] text-white/95">
+        <div className="hidden sm:block w-px h-3.5 bg-white/[0.08]" />
+        <span className="hidden sm:inline font-display text-[14px] font-bold tracking-[-0.02em] text-white/95">
           Aurora
         </span>
       </div>
 
-      {/* Centered matte Apple-style search capsule (hidden on Cari view to avoid duplicate input!) */}
+      {/* Centered iOS 27 Liquid Glass search capsule (hidden on Cari view to avoid duplicate input!) */}
       {activeView !== 'cari' ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearchSubmit(searchQuery);
           }}
-          className="titlebar-no-drag flex-1 max-w-[440px] mx-4"
+          className="titlebar-no-drag flex-1 max-w-[440px] min-w-[140px] mx-2 sm:mx-4"
         >
           <div className="relative flex items-center">
             <Search className="w-3.5 h-3.5 text-white/[0.58] absolute left-3.5 pointer-events-none" />
@@ -233,7 +235,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Cari lagu, album, artis..."
-              className="w-full h-8 pl-9 pr-8 rounded-full bg-[#121319] hover:bg-[#1a1c24] focus:bg-[#1a1c24] border border-white/[0.08] text-[13px] text-white placeholder:text-white/[0.52] outline-none transition-colors"
+              className="w-full h-8 pl-9 pr-8 rounded-full bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/[0.10] focus:border-white/[0.22] text-[13px] text-white placeholder:text-white/[0.52] outline-none transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
             />
             {searchQuery && (
               <button
@@ -251,13 +253,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <div className="flex-1" />
       )}
 
-      {/* Right: Quiet account trigger only (macOS controls are on Top-Left!) */}
-      <div className="titlebar-no-drag flex items-center justify-end min-w-[190px]">
+      {/* Right: iOS 27 Control Center + quiet account trigger */}
+      <div className="titlebar-no-drag flex items-center justify-end gap-2 min-w-[48px] sm:min-w-[170px] shrink-0">
+        {rightAccessory}
         <TactileGlassButton
           pressedScale={0.95}
           hoverLift={0}
           onClick={onOpenProfile}
-          className="h-7 px-3 rounded-full bg-[#121319] hover:bg-[#1a1c24] text-[12.5px] font-medium text-white/[0.88] flex items-center gap-2 transition-colors"
+          className="h-7 px-2.5 sm:px-3 rounded-full ios27-glass-pill text-[12.5px] font-medium text-white/[0.90] flex items-center gap-2 transition-colors"
           title="Akun & Profil Kamu"
         >
           {session.profile?.avatarURL ? (
@@ -269,7 +272,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           ) : (
             <User className="w-3.5 h-3.5 text-white/70" />
           )}
-          <span className="max-w-[132px] truncate">
+          <span className="hidden sm:inline max-w-[132px] truncate">
             {session.isSignedIn ? session.profile?.displayName || 'Akun YT Music' : 'Masuk'}
           </span>
         </TactileGlassButton>

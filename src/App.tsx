@@ -12,6 +12,7 @@ import {
   type Track,
 } from './types/music';
 import { TitleBar } from './components/TitleBar';
+import { ControlCenterPopover } from './components/ControlCenterPopover';
 import { Sidebar } from './components/Sidebar';
 import { PlayerBar } from './components/PlayerBar';
 import { RightNowPlayingPanel } from './components/RightNowPlayingPanel';
@@ -28,7 +29,7 @@ import {
 import { SettingsView } from './views/SettingsView';
 import { SpotifyImportModal } from './views/SpotifyImportModal';
 import { DEMO_TRACKS } from './core/demoFallback';
-import { AURORA_SPRINGS } from './components/AuroraMotion';
+import { AURORA_SPRINGS, AmbientMeshBackdrop } from './components/AuroraMotion';
 
 const INITIAL_VIEW_SET = new Set<AppView>([
   'beranda',
@@ -76,6 +77,9 @@ export const App: React.FC = () => {
   const [posterTargetTrack, setPosterTargetTrack] = useState<Track | null>(null);
   const [shuffleToast, setShuffleToast] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [windowWidth, setWindowWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1360
+  );
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string>(() => {
     try {
       return localStorage.getItem('aurora.win.dismissedUpdateVersion.v1') || '';
@@ -88,20 +92,31 @@ export const App: React.FC = () => {
 
   useEffect(() => auroraEngine.subscribe(setSnap), []);
 
-  // In-app update check once on startup (24h throttled in Electron main) + aurora-sync:// deep links
+  // Responsive window size listener for fluid iOS 27 adaptive layout
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Always-up-to-date check on startup + every 30 min + aurora-sync:// deep links
   useEffect(() => {
     const api = window.auroraAPI;
     if (!api) return;
 
     let cancelled = false;
-    if (api.app?.checkUpdate) {
+    const runUpdateCheck = (force: boolean) => {
+      if (!api.app?.checkUpdate) return;
       void api.app
-        .checkUpdate(false)
+        .checkUpdate(force)
         .then((info) => {
           if (!cancelled && info) setAppUpdate(info);
         })
         .catch(() => undefined);
-    }
+    };
+
+    runUpdateCheck(true);
+    const updateTimer = window.setInterval(() => runUpdateCheck(true), 30 * 60 * 1000);
 
     const handleDeepLinkPayload = (payload: { action: 'listen'; roomCode: string } | null) => {
       if (payload?.action === 'listen' && payload.roomCode) {
@@ -126,6 +141,7 @@ export const App: React.FC = () => {
 
     return () => {
       cancelled = true;
+      window.clearInterval(updateTimer);
       unsubDeepLink?.();
     };
   }, []);
@@ -335,9 +351,20 @@ export const App: React.FC = () => {
     setActiveView('poster');
   };
 
+  const compactSidebar = windowWidth < 1040;
+  const rightPanelOverlay = windowWidth < 1180;
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="h-screen w-screen bg-[#08090c] text-white overflow-hidden relative">
+        {/* Living iOS 27 Ambient Artwork Aura refracted behind all Liquid Glass surfaces */}
+        <div className="absolute inset-0 pointer-events-none opacity-45">
+          <AmbientMeshBackdrop
+            artworkUrl={snap.currentTrack?.thumbnailURL || ''}
+            isPlaying={snap.isPlaying}
+          />
+        </div>
+
         {/* Main Desktop Shell with exact iOS fullScreenCover background depth scaling */}
         <motion.div
           aria-hidden={fullPlayerOpen || spotifyModalOpen}
@@ -347,7 +374,7 @@ export const App: React.FC = () => {
             opacity: fullPlayerOpen ? 0.52 : 1,
           }}
           transition={AURORA_SPRINGS.glass}
-          className="h-full w-full flex flex-col bg-[#08090c] overflow-hidden origin-center"
+          className="relative z-10 h-full w-full flex flex-col bg-transparent overflow-hidden origin-center"
         >
           <TitleBar
             activeView={activeView}
@@ -369,13 +396,38 @@ export const App: React.FC = () => {
               clearSelectedCollection();
               setActiveView('kamu');
             }}
+            rightAccessory={
+              <ControlCenterPopover
+                spatial8DEnabled={snap.spatial8DEnabled}
+                autoplayEnabled={snap.autoplayEnabled}
+                sponsorBlockEnabled={snap.sponsorBlockEnabled}
+                sleepTimerRemainingSeconds={snap.sleepTimerRemainingSeconds}
+                quality={snap.quality}
+                effectTemplate={snap.effectTemplate}
+                onToggleSpatial8D={(e) => auroraEngine.setSpatial8D(e)}
+                onToggleAutoplay={(e) => auroraEngine.setAutoplayEnabled(e)}
+                onToggleSponsorBlock={(e) => auroraEngine.setSponsorBlockEnabled(e)}
+                onSetSleepTimer={(m) => auroraEngine.setSleepTimer(m)}
+                onChangeQuality={(q) => auroraEngine.setQuality(q)}
+                onSelectEffectTemplate={(id) => auroraEngine.applyAudioEffectTemplate(id)}
+                onOpenAudioFX={() => {
+                  clearSelectedCollection();
+                  setActiveView('audiofx');
+                }}
+                onOpenSettings={() => {
+                  clearSelectedCollection();
+                  setActiveView('settings');
+                }}
+              />
+            }
           />
 
-          <div className="flex-1 flex min-h-0">
+          <div className="relative flex-1 flex min-h-0">
             <Sidebar
               activeView={activeView}
               librarySegment={librarySegment}
               selectedLocalPlaylistId={selectedLocalPlaylistId}
+              compact={compactSidebar}
               onSelectView={(v) => {
                 clearSelectedCollection();
                 setActiveView(v);
@@ -408,30 +460,30 @@ export const App: React.FC = () => {
               }}
             />
 
-            <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#08090c]">
-              {/* Sleek dismissible obsidian In-App Update Banner */}
+            <main className="flex-1 min-w-0 h-full overflow-y-auto bg-transparent">
+              {/* Sleek dismissible iOS 27 Liquid Glass In-App Update Banner -> directs to official web */}
               <AnimatePresence>
                 {appUpdate?.hasUpdate && dismissedUpdateVersion !== appUpdate.latestVersion && (
                   <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
+                    initial={{ opacity: 0, y: -12, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
                     transition={AURORA_SPRINGS.glass}
-                    className="mx-7 mt-4 px-4 py-3 rounded-[16px] bg-[#13151d] border border-[#6bdcff]/30 flex items-center justify-between gap-4 shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+                    className="mx-4 sm:mx-7 mt-4 px-4 py-3 rounded-[18px] ios27-glass-elevated border border-[#6bdcff]/35 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-full bg-[#6bdcff]/15 border border-[#6bdcff]/30 text-[#6bdcff] flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-full bg-[#6bdcff]/18 border border-[#6bdcff]/35 text-[#6bdcff] flex items-center justify-center shrink-0">
                         <Sparkles className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[13px] font-bold text-white flex items-center gap-2">
+                        <div className="text-[13px] font-bold text-white flex items-center gap-2 flex-wrap">
                           <span>Aurora v{appUpdate.latestVersion} tersedia</span>
-                          <span className="text-[10.5px] font-mono-num px-2 py-0.5 rounded-full bg-[#6bdcff]/15 text-[#6bdcff]">
-                            Update
+                          <span className="text-[10.5px] font-mono-num px-2 py-0.5 rounded-full bg-[#6bdcff]/18 text-[#6bdcff]">
+                            MSI Update
                           </span>
                         </div>
                         {appUpdate.changelog && (
-                          <div className="text-[12px] text-white/60 truncate mt-0.5">
+                          <div className="text-[12px] text-white/65 truncate mt-0.5">
                             {appUpdate.changelog}
                           </div>
                         )}
@@ -441,10 +493,10 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleOpenUpdateDownload(appUpdate.downloadUrl)}
-                        className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                        className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Unduh Update</span>
+                        <span>Buka Web &amp; Unduh</span>
                       </button>
                       <button
                         type="button"
@@ -730,6 +782,7 @@ export const App: React.FC = () => {
               {rightPanelOpen && (
                 <RightNowPlayingPanel
                   activeTab={rightPanelTab}
+                  isOverlay={rightPanelOverlay}
                   onSelectTab={setRightPanelTab}
                   onClose={() => setRightPanelOpen(false)}
                   currentTrack={snap.currentTrack}

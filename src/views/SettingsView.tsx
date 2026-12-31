@@ -600,7 +600,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="px-3.5 py-1.5 rounded-full bg-white text-black text-[12px] font-semibold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Unduh v{appUpdate.latestVersion}</span>
+                  <span>Buka Web v{appUpdate.latestVersion}</span>
                 </TactileGlassButton>
               ) : (
                 <TactileGlassButton

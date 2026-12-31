@@ -2,8 +2,8 @@
   "name": "aurora-windows",
   "productName": "Aurora",
   "author": "Aurora Music",
-  "version": "1.6.1",
-  "description": "Aurora Music v1.6.0 for Windows — Smooth Fade Audio Engine, Theme-Aware Smart Shuffle, Flagship Library, Enhanced Lyrics Calibration, Live Photo 3D v2 & AURORA_SYNC_V2 Cross-OS Sync",
+  "version": "1.7.0",
+  "description": "Aurora Music v1.7.0 for Windows — iOS 27 Liquid Glass Motion UI, Fluid Responsive Layout, MSI Installer & Always-Up-to-Date Web Sync",
   "main": "dist-electron/main.js",
   "private": true,
   "scripts": {
@@ -13,7 +13,8 @@
     "build": "pnpm run build:electron && pnpm run build:renderer",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "package:win": "pnpm run build && electron-builder --win portable --x64",
+    "package:win": "pnpm run build && electron-builder --win msi --x64",
+    "package:portable": "pnpm run build && electron-builder --win portable --x64",
     "package:dir": "pnpm run build && electron-builder --win dir --x64"
   },
   "dependencies": {
@@ -69,7 +70,7 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "msi",
           "arch": [
             "x64"
           ]
@@ -77,6 +78,15 @@
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": false
+    },
+    "msi": {
+      "artifactName": "Aurora-Windows-${version}-Setup.msi",
+      "oneClick": false,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aurora",
+      "runAfterFinish": true
     },
     "portable": {
       "artifactName": "Aurora-Windows-${version}-Portable.exe"

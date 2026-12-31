@@ -1,4 +1,4 @@
-name: Build Aurora-Windows v1.6.0
+name: Build Aurora-Windows MSI
 
 on:
   push:
@@ -35,20 +35,20 @@ jobs:
           pnpm run typecheck
           pnpm test
 
-      - name: Build & Package Portable EXE
+      - name: Build & Package Windows MSI Installer
         run: pnpm run package:win
 
-      - name: Upload Aurora-Windows Portable EXE
+      - name: Upload Aurora-Windows MSI Installer
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Windows-v1.6.0-Portable
-          path: release/Aurora-Windows-*-Portable.exe
+          name: Aurora-Windows-Setup-MSI
+          path: release/Aurora-Windows-*-Setup.msi
 
-      - name: Attach Portable EXE to GitHub Release
+      - name: Attach MSI Installer to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.6.0' }}
-          name: Aurora Windows ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.6.0' }}
-          files: release/Aurora-Windows-*-Portable.exe
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.7.0' }}
+          name: Aurora Windows ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.7.0' }}
+          files: release/Aurora-Windows-*-Setup.msi
           generate_release_notes: true

@@ -296,7 +296,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={AURORA_SPRINGS.glass}
-        className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]"
+        className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-6 pb-12 max-w-[1320px]"
       >
         <TactileGlassButton
           pressedScale={0.95}
@@ -372,7 +372,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }
 
   return (
-    <div className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]">
+    <div className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-6 pb-12 max-w-[1320px]">
       {/* Clean Greeting + Animated Time-of-Day Emoji (no redundant Beranda eyebrow) */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">

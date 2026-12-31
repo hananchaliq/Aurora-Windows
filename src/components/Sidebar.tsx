@@ -14,6 +14,7 @@ interface SidebarProps {
   activeView: AppView;
   librarySegment: LibrarySegment;
   selectedLocalPlaylistId: string | null;
+  compact?: boolean;
   onSelectView: (view: AppView) => void;
   onOpenLibraryTab: (segment: LibrarySegment) => void;
   likedCount: number;
@@ -66,6 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   librarySegment,
   selectedLocalPlaylistId,
+  compact = false,
   onSelectView,
   onOpenLibraryTab,
   likedCount,
@@ -101,7 +103,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="w-[224px] shrink-0 h-full flex flex-col border-r border-white/[0.07] bg-[#0b0c10] px-3 py-4 gap-4 overflow-y-auto">
+    <motion.aside
+      initial={false}
+      animate={{ width: compact ? 74 : 224 }}
+      transition={AURORA_SPRINGS.glass}
+      className="shrink-0 h-[calc(100%-16px)] my-2 ml-2.5 rounded-[22px] flex flex-col ios27-glass px-2.5 py-3.5 gap-3.5 overflow-y-auto overflow-x-hidden aurora-no-scrollbar"
+    >
       {/* Primary Navigation */}
       <nav className="flex flex-col gap-1" aria-label="Navigasi utama">
         {primaryNav.map((item) => (
@@ -111,57 +118,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
             hoverLift={0}
             showSpecularSheen={false}
             onClick={() => onSelectView(item.id)}
-            className={`relative flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-[14px] text-left transition-colors ${
+            title={compact ? item.label : undefined}
+            className={`relative flex items-center ${compact ? 'justify-center px-0 py-2.5' : 'gap-3 px-3 py-2.5'} rounded-[13px] text-[14px] text-left transition-colors ${
               item.active
                 ? 'text-white font-semibold'
-                : 'text-white/[0.66] hover:text-white hover:bg-[#1a1c24]/70 font-medium'
+                : 'text-white/[0.66] hover:text-white hover:bg-white/[0.06] font-medium'
             }`}
           >
             {item.active && (
               <motion.span
                 layoutId="sidebarActivePill"
                 transition={AURORA_SPRINGS.navLens}
-                className="absolute inset-0 rounded-[12px] bg-[#1a1c24]"
+                className="absolute inset-0 rounded-[13px] ios27-glass-pill"
               />
             )}
             <motion.span
-              animate={{ scale: item.active ? 1.04 : 1 }}
+              animate={{ scale: item.active ? 1.06 : 1 }}
               transition={AURORA_SPRINGS.tactileBounce}
-              className={`relative z-10 ${item.active ? 'text-white' : 'text-white/[0.62]'}`}
+              className={`relative z-10 shrink-0 ${item.active ? 'text-white' : 'text-white/[0.62]'}`}
             >
               {item.icon}
             </motion.span>
-            <span className="relative z-10 truncate">{item.label}</span>
+            {!compact && <span className="relative z-10 truncate">{item.label}</span>}
           </TactileGlassButton>
         ))}
       </nav>
 
-      <div className="h-px bg-white/[0.07] mx-1" />
+      <div className="h-px bg-white/[0.08] mx-1" />
 
       {/* Quick Collection Shortcuts */}
       <div className="flex flex-col gap-1">
-        <div className="px-3 pb-1">
-          <span className="text-[12px] font-semibold text-white/[0.58]">Koleksi</span>
-        </div>
+        {!compact && (
+          <div className="px-3 pb-1">
+            <span className="text-[12px] font-semibold text-white/[0.58]">Koleksi</span>
+          </div>
+        )}
 
         <TactileGlassButton
           pressedScale={0.97}
           hoverLift={0}
           showSpecularSheen={false}
           onClick={() => onOpenLibraryTab('lagu')}
-          className={`flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-colors ${
-            isLikedShortcutActive ? 'bg-[#1a1c24]' : 'hover:bg-[#1a1c24]/60'
+          title={compact ? `Lagu Disukai (${likedCount})` : undefined}
+          className={`flex items-center ${compact ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-2'} rounded-[12px] text-left transition-colors ${
+            isLikedShortcutActive ? 'bg-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]' : 'hover:bg-white/[0.06]'
           }`}
         >
-          <div className="w-8 h-8 rounded-[8px] bg-[#fa2d55]/15 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-[9px] bg-[#fa2d55]/18 border border-[#fa2d55]/20 flex items-center justify-center shrink-0">
             <Heart className="w-3.5 h-3.5 text-[#fa2d55] fill-[#fa2d55]" />
           </div>
-          <div className="min-w-0">
-            <div className={`text-[13px] truncate ${isLikedShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
-              Lagu Disukai
+          {!compact && (
+            <div className="min-w-0">
+              <div className={`text-[13px] truncate ${isLikedShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
+                Lagu Disukai
+              </div>
+              <div className="text-[12px] text-white/[0.58] font-mono-num">{likedCount} lagu</div>
             </div>
-            <div className="text-[12px] text-white/[0.58] font-mono-num">{likedCount} lagu</div>
-          </div>
+          )}
         </TactileGlassButton>
 
         <TactileGlassButton
@@ -169,19 +182,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           hoverLift={0}
           showSpecularSheen={false}
           onClick={() => onOpenLibraryTab('diunduh')}
-          className={`flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-colors ${
-            isOfflineShortcutActive ? 'bg-[#1a1c24]' : 'hover:bg-[#1a1c24]/60'
+          title={compact ? `Diunduh (${offlineCount})` : undefined}
+          className={`flex items-center ${compact ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-2'} rounded-[12px] text-left transition-colors ${
+            isOfflineShortcutActive ? 'bg-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]' : 'hover:bg-white/[0.06]'
           }`}
         >
-          <div className="w-8 h-8 rounded-[8px] bg-[#4be3ac]/15 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-[9px] bg-[#4be3ac]/18 border border-[#4be3ac]/20 flex items-center justify-center shrink-0">
             <Download className="w-3.5 h-3.5 text-[#4be3ac]" />
           </div>
-          <div className="min-w-0">
-            <div className={`text-[13px] truncate ${isOfflineShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
-              Diunduh
+          {!compact && (
+            <div className="min-w-0">
+              <div className={`text-[13px] truncate ${isOfflineShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
+                Diunduh
+              </div>
+              <div className="text-[12px] text-white/[0.58] font-mono-num">{offlineCount} lagu</div>
             </div>
-            <div className="text-[12px] text-white/[0.58] font-mono-num">{offlineCount} lagu</div>
-          </div>
+          )}
         </TactileGlassButton>
 
         <TactileGlassButton
@@ -189,31 +205,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
           hoverLift={0}
           showSpecularSheen={false}
           onClick={() => onSelectView('riwayat')}
-          className={`flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-colors ${
-            isHistoryShortcutActive ? 'bg-[#1a1c24]' : 'hover:bg-[#1a1c24]/60'
+          title={compact ? `Riwayat (${historyCount})` : undefined}
+          className={`flex items-center ${compact ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-2'} rounded-[12px] text-left transition-colors ${
+            isHistoryShortcutActive ? 'bg-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]' : 'hover:bg-white/[0.06]'
           }`}
         >
-          <div className="w-8 h-8 rounded-[8px] bg-[#4cc9f0]/15 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-[9px] bg-[#4cc9f0]/18 border border-[#4cc9f0]/20 flex items-center justify-center shrink-0">
             <History className="w-3.5 h-3.5 text-[#4cc9f0]" />
           </div>
-          <div className="min-w-0">
-            <div className={`text-[13px] truncate ${isHistoryShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
-              Riwayat
+          {!compact && (
+            <div className="min-w-0">
+              <div className={`text-[13px] truncate ${isHistoryShortcutActive ? 'font-bold text-white' : 'font-semibold text-white/[0.92]'}`}>
+                Riwayat
+              </div>
+              <div className="text-[12px] text-white/[0.58] font-mono-num">{historyCount} lagu</div>
             </div>
-            <div className="text-[12px] text-white/[0.58] font-mono-num">{historyCount} lagu</div>
-          </div>
+          )}
         </TactileGlassButton>
       </div>
 
-      <div className="h-px bg-white/[0.07] mx-1" />
+      <div className="h-px bg-white/[0.08] mx-1" />
 
       {/* User Playlists with real artwork thumbnails */}
       <div className="flex flex-col gap-1 flex-1 min-h-0">
-        <div className="flex items-center justify-between px-3 pb-1">
-          <span className="text-[12px] font-semibold text-white/[0.58]">Playlist</span>
+        <div className={`flex items-center ${compact ? 'justify-center px-0' : 'justify-between px-3'} pb-1`}>
+          {!compact && <span className="text-[12px] font-semibold text-white/[0.58]">Playlist</span>}
           <TactileBounceButton
             onClick={onCreatePlaylist}
-            className="w-6 h-6 rounded-full hover:bg-white/[0.10] text-white/[0.64] hover:text-white flex items-center justify-center transition-colors"
+            className="w-6 h-6 rounded-full hover:bg-white/[0.12] text-white/[0.64] hover:text-white flex items-center justify-center transition-colors"
             title="Buat Playlist Baru"
             aria-label="Buat Playlist Baru"
           >
@@ -222,9 +241,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {localPlaylists.length === 0 ? (
-          <div className="px-3 py-2 text-[12px] text-white/[0.52]">
-            Belum ada playlist kustom.
-          </div>
+          !compact && (
+            <div className="px-3 py-2 text-[12px] text-white/[0.52]">
+              Belum ada playlist kustom.
+            </div>
+          )
         ) : (
           localPlaylists.map((pl) => {
             const activePl = activeView === 'pustaka' && selectedLocalPlaylistId === pl.id;
@@ -235,24 +256,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 hoverLift={0}
                 showSpecularSheen={false}
                 onClick={() => onSelectLocalPlaylist(pl.id)}
-                className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left transition-colors ${
-                  activePl ? 'bg-[#1a1c24]' : 'hover:bg-[#1a1c24]/60'
+                title={compact ? `${pl.title} (${pl.tracks.length} lagu)` : undefined}
+                className={`flex items-center ${compact ? 'justify-center px-0 py-1.5' : 'gap-2.5 px-2.5 py-1.5'} rounded-[12px] text-left transition-colors ${
+                  activePl ? 'bg-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]' : 'hover:bg-white/[0.06]'
                 }`}
               >
                 <MiniPlaylistThumb tracks={pl.tracks} title={pl.title} />
-                <div className="min-w-0">
-                  <div className={`text-[13px] truncate ${activePl ? 'font-bold text-white' : 'font-medium text-white/[0.90]'}`}>
-                    {pl.title}
+                {!compact && (
+                  <div className="min-w-0">
+                    <div className={`text-[13px] truncate ${activePl ? 'font-bold text-white' : 'font-medium text-white/[0.90]'}`}>
+                      {pl.title}
+                    </div>
+                    <div className="text-[12px] text-white/[0.58] font-mono-num">
+                      {pl.tracks.length} lagu
+                    </div>
                   </div>
-                  <div className="text-[12px] text-white/[0.58] font-mono-num">
-                    {pl.tracks.length} lagu
-                  </div>
-                </div>
+                )}
               </TactileGlassButton>
             );
           })
         )}
       </div>
-    </aside>
+    </motion.aside>
   );
 };

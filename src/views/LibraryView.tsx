@@ -644,7 +644,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={AURORA_SPRINGS.glass}
-        className="px-7 py-6 space-y-6 pb-12 max-w-[1220px]"
+        className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-6 pb-12 max-w-[1320px]"
       >
         <TactileGlassButton
           pressedScale={0.95}
@@ -756,7 +756,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={AURORA_SPRINGS.glass}
-        className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]"
+        className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-5 pb-12 max-w-[1320px]"
       >
         <TactileGlassButton
           pressedScale={0.95}
@@ -1341,7 +1341,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   return (
-    <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
+    <div className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-5 pb-12 max-w-[1320px]">
       {/* Header + Impor Spotify + Buat Playlist */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-[28px] font-bold tracking-tight text-white leading-none">Pustaka</h1>

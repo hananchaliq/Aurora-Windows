@@ -16,8 +16,8 @@ interface PersistedUpdateCache {
 }
 
 const RELEASES_API_URL = 'https://aurora.naan.my.id/api/releases';
-const FALLBACK_DOWNLOAD_URL = 'https://aurora.naan.my.id/';
-const UPDATE_CHECK_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24 hours
+const WEB_UPDATE_URL = 'https://aurora.naan.my.id/#download';
+const UPDATE_CHECK_THROTTLE_MS = 10 * 60 * 1000; // 10 minutes — stay always up-to-date
 
 function parseSemverParts(raw: string): [number, number, number] {
   const cleaned = String(raw || '')
@@ -127,7 +127,7 @@ export async function checkForAppUpdate(
     currentVersion,
     latestVersion: currentVersion,
     changelog: '',
-    downloadUrl: FALLBACK_DOWNLOAD_URL,
+    downloadUrl: WEB_UPDATE_URL,
     checkedAt: now,
   };
 
@@ -167,16 +167,15 @@ export async function checkForAppUpdate(
       return fallbackResult;
     }
 
-    const rawUrl = String(win?.downloadUrl || win?.url || '').trim();
-    const safeUrl = isTrustedReleaseUrl(rawUrl) ? rawUrl : FALLBACK_DOWNLOAD_URL;
     const changelog = String(win?.changelog || win?.notes || '').trim().slice(0, 600);
 
+    // Always direct the user to the official Aurora web download hub for updates
     const result: AppUpdateCheckResult = {
       hasUpdate: isNewerVersion(remoteVersion, currentVersion),
       currentVersion,
       latestVersion: remoteVersion,
       changelog,
-      downloadUrl: safeUrl,
+      downloadUrl: WEB_UPDATE_URL,
       checkedAt: now,
     };
 

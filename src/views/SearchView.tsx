@@ -233,7 +233,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         : 'Mencari di YouTube Music...';
 
   return (
-    <div className="px-7 py-6 space-y-5 pb-12 max-w-[1220px]">
+    <div className="px-4 sm:px-6 lg:px-7 py-5 sm:py-6 space-y-5 pb-12 max-w-[1320px]">
       <h1 className="text-[30px] font-bold tracking-tight text-white leading-none">Cari</h1>
 
       {/* Search Capsule + Dual-Source Switcher Pill Bar (Semua | YT Music | Spotify | Perangkat) */}

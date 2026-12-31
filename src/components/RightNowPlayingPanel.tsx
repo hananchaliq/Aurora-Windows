@@ -38,6 +38,7 @@ import {
 
 interface RightNowPlayingPanelProps {
   activeTab: RightPanelTab;
+  isOverlay?: boolean;
   onSelectTab: (tab: RightPanelTab) => void;
   onClose: () => void;
   currentTrack: Track | null;
@@ -128,6 +129,7 @@ const ChordFretboardSVG: React.FC<{ chordName: string }> = ({ chordName }) => {
 
 export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
   activeTab,
+  isOverlay = false,
   onSelectTab,
   onClose,
   currentTrack,
@@ -315,9 +317,13 @@ export const RightNowPlayingPanel: React.FC<RightNowPlayingPanelProps> = ({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 32 }}
       transition={AURORA_SPRINGS.glass}
-      className="w-[340px] shrink-0 h-full border-l border-white/[0.07] bg-[#0b0c10] flex flex-col overflow-hidden will-change-transform"
+      className={
+        isOverlay
+          ? 'absolute right-2.5 top-2 bottom-2 w-[min(340px,calc(100vw-96px))] z-30 rounded-[22px] ios27-glass-elevated flex flex-col overflow-hidden will-change-transform'
+          : 'w-[340px] shrink-0 h-[calc(100%-16px)] my-2 mr-2.5 rounded-[22px] ios27-glass flex flex-col overflow-hidden will-change-transform'
+      }
     >
-      <div className="w-[340px] h-full flex flex-col overflow-hidden">
+      <div className="w-full h-full flex flex-col overflow-hidden">
         {/* Clean segmented switcher */}
         <div className="px-3.5 py-3 border-b border-white/[0.07] flex items-center gap-2">
           <div className="flex-1 grid grid-cols-4 gap-0.5 p-1 rounded-full bg-[#121319]">

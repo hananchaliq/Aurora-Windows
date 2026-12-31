@@ -482,30 +482,76 @@ export const DoubleTapHeartBurst: React.FC<{ triggerKey: number }> = ({ triggerK
 /**
  * Exact 1:1 Aurora-iOS spring Toggle Switch with Apple-sky active track & layout spring thumb.
  */
+/**
+ * True iOS 26/27 Liquid Glass Toggle:
+ * - On press/hold: knob inflates into a refractive translucent liquid droplet with specular rim
+ * - On toggle: jelly squash-and-stretch spring glide across the luminous glass track
+ * - 100% GPU-composited (transform + opacity only) so it stays 120fps-lightweight
+ */
 export const AuroraSpringSwitch: React.FC<{
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
-}> = ({ checked, onChange, ariaLabel }) => (
-  <motion.button
-    type="button"
-    role="switch"
-    aria-label={ariaLabel}
-    aria-checked={checked}
-    whileTap={{ scale: 0.94 }}
-    transition={AURORA_SPRINGS.tactileGlass}
-    onClick={() => onChange(!checked)}
-    className={`w-12 h-7 rounded-full p-0.5 flex items-center shrink-0 transition-colors duration-200 ${
-      checked ? 'bg-[#4CC9F0] justify-end' : 'bg-white/20 justify-start'
-    }`}
-  >
-    <motion.span
-      layout
-      transition={AURORA_SPRINGS.navLens}
-      className="w-6 h-6 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.32)] block"
-    />
-  </motion.button>
-);
+}> = ({ checked, onChange, ariaLabel }) => {
+  const [isPressed, setIsPressed] = useState(false);
+
+  return (
+    <motion.button
+      type="button"
+      role="switch"
+      aria-label={ariaLabel}
+      aria-checked={checked}
+      whileTap={{ scale: 0.96 }}
+      transition={AURORA_SPRINGS.tactileGlass}
+      onPointerDown={() => setIsPressed(true)}
+      onPointerUp={() => setIsPressed(false)}
+      onPointerLeave={() => setIsPressed(false)}
+      onPointerCancel={() => setIsPressed(false)}
+      onClick={() => onChange(!checked)}
+      className="relative w-[52px] h-[30px] rounded-full p-[3px] flex items-center shrink-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#6bdcff]/70"
+      style={{
+        background: checked
+          ? 'linear-gradient(135deg, #34d399 0%, #4cc9f0 100%)'
+          : 'rgba(255, 255, 255, 0.14)',
+        boxShadow: checked
+          ? 'inset 0 1px 0 rgba(255,255,255,0.42), inset 0 -1px 0 rgba(0,0,0,0.12), 0 4px 14px rgba(76,201,240,0.28)'
+          : 'inset 0 1px 0 rgba(255,255,255,0.16), inset 0 2px 6px rgba(0,0,0,0.35)',
+        transition: 'background 220ms ease, box-shadow 220ms ease',
+      }}
+    >
+      {/* Liquid Glass Droplet Knob */}
+      <motion.span
+        initial={false}
+        animate={{
+          x: checked ? 22 : 0,
+          scaleX: isPressed ? 1.34 : 1,
+          scaleY: isPressed ? 1.12 : 1,
+        }}
+        transition={{
+          x: { type: 'spring', stiffness: 460, damping: 27, mass: 0.82 },
+          scaleX: { type: 'spring', stiffness: 560, damping: 24, mass: 0.72 },
+          scaleY: { type: 'spring', stiffness: 560, damping: 24, mass: 0.72 },
+        }}
+        style={{
+          transformOrigin: checked ? 'right center' : 'left center',
+          background: isPressed
+            ? 'linear-gradient(180deg, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.34) 100%)'
+            : 'linear-gradient(180deg, #ffffff 0%, #eef2f7 100%)',
+          boxShadow: isPressed
+            ? 'inset 0 1.5px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(255,255,255,0.35), 0 4px 14px rgba(0,0,0,0.36)'
+            : 'inset 0 1px 0 rgba(255,255,255,1), 0 2px 6px rgba(0,0,0,0.34)',
+        }}
+        className="w-6 h-6 rounded-full block will-change-transform relative overflow-hidden"
+      >
+        {/* Crisp top specular lens highlight */}
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-1 top-[2px] h-[6px] rounded-full bg-white/75 pointer-events-none"
+        />
+      </motion.span>
+    </motion.button>
+  );
+};
 
 interface ExtractedPalette {
   primary: string;
